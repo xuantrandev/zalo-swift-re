@@ -13,21 +13,15 @@ enum ResourceLocator {
     /// `<resource bundle>/<subdirectory>` (e.g. `"JSModules"`, `"Resources"`), or nil.
     static func url(forSubdirectory subdirectory: String) -> URL? {
         let fm = FileManager.default
-        // A resource bundle's files sit at its root (flat) or under Contents/Resources
-        // (what the swiftbuild backend emits); `Bundle.resourceURL` resolves both.
-        func resources(ofBundleAt url: URL) -> URL? {
-            fm.fileExists(atPath: url.path) ? (Bundle(url: url)?.resourceURL ?? url) : nil
-        }
+        // On Monterey a flat SwiftPM bundle containing an asset directory named Resources/ is treated
+        // as an unversioned Foundation bundle. Its resourceURL points into that directory, while
+        // HostScripts/ and JSModules/ remain alongside it at the bundle root. Search both layouts.
         var candidates: [URL] = []
-        if let res = Bundle.main.resourceURL {
-            if let inner = resources(ofBundleAt: res.appendingPathComponent(resourceBundleName)) {
-                candidates.append(inner)
-            }
-            candidates.append(res)
+        if let resources = Bundle.main.resourceURL {
+            candidates += resourceRoots(ofBundleAt: resources.appendingPathComponent(resourceBundleName))
+            candidates.append(resources)
         }
-        if let beside = resources(ofBundleAt: Bundle.main.bundleURL.appendingPathComponent(resourceBundleName)) {
-            candidates.append(beside)
-        }
+        candidates += resourceRoots(ofBundleAt: Bundle.main.bundleURL.appendingPathComponent(resourceBundleName))
         for base in candidates {
             let url = base.appendingPathComponent(subdirectory, isDirectory: true)
             var isDir: ObjCBool = false
@@ -35,12 +29,20 @@ enum ResourceLocator {
                 return url
             }
         }
-        // Development / `swift test` fallback.
-        if let res = Bundle.module.resourceURL {
-            let url = res.appendingPathComponent(subdirectory, isDirectory: true)
-            if fm.fileExists(atPath: url.path) { return url }
+        // Evaluate Bundle.module only as a development fallback: its generated accessor can trap
+        // when the original build directory is absent in a distributed app.
+        for base in resourceRoots(ofBundleAt: Bundle.module.bundleURL) {
+            let url = base.appendingPathComponent(subdirectory, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue { return url }
         }
         return nil
+    }
+
+    static func resourceRoots(ofBundleAt url: URL) -> [URL] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        if let resources = Bundle(url: url)?.resourceURL, resources != url { return [resources, url] }
+        return [url]
     }
 
     /// A file inside a resource subdirectory, e.g. `url(for: "vendor/libsignal-protocol.js", in: "JSModules")`.

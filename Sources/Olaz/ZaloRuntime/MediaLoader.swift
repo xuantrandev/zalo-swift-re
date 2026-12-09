@@ -32,12 +32,12 @@ actor MediaLoader {
         case hostNotFound
         var errorDescription: String? {
             switch self {
-            case .badURL: "Unsupported media URL"
-            case .http(let code): "Media request failed with HTTP \(code)"
-            case .undecodable: "Media data is not a decodable image"
-            case .timedOut: "Media download timed out"
-            case .tooLarge: "Media file is too large"
-            case .hostNotFound: "Media host no longer exists"
+            case .badURL: return "Unsupported media URL"
+            case .http(let code): return "Media request failed with HTTP \(code)"
+            case .undecodable: return "Media data is not a decodable image"
+            case .timedOut: return "Media download timed out"
+            case .tooLarge: return "Media file is too large"
+            case .hostNotFound: return "Media host no longer exists"
             }
         }
     }
@@ -371,7 +371,7 @@ actor MediaLoader {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await work() }
             group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
+                try await Task.sleep(nanoseconds: UInt64(Double(seconds) * 1_000_000_000))
                 throw LoadError.timedOut
             }
             defer { group.cancelAll() }
@@ -528,7 +528,7 @@ actor MediaLoader {
         let delegate = FileDownloadDelegate(progress: hub, limit: Int64(maxBytes), originHost: url.host?.lowercased())
         let watchdog: Task<Void, Never>? = ttfb.map { seconds in
             Task { [delegate] in
-                try? await Task.sleep(for: .seconds(seconds))
+                try? await Task.sleep(nanoseconds: UInt64(Double(seconds) * 1_000_000_000))
                 delegate.expireIfNoData()
             }
         }
@@ -724,7 +724,7 @@ actor MediaLoader {
 
     /// Roots `file://` media may be read from: Olaz's data directory (the official client's
     /// `ZaloDownloads`) and its caches.
-    nonisolated(unsafe) static var allowedLocalRoots: [String] = [
+    static var allowedLocalRoots: [String] = [
         ZaloPlatform.defaultUserData.resolvingSymlinksInPath().path,
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Olaz", isDirectory: true).resolvingSymlinksInPath().path,
@@ -892,8 +892,8 @@ actor MediaLoader {
 
     nonisolated static func isDNSFailure(_ error: URLError) -> Bool {
         switch error.code {
-        case .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet, .timedOut: true
-        default: false
+        case .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet, .timedOut: return true
+        default: return false
         }
     }
 

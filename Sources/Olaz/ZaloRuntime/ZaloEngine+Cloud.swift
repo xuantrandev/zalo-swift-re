@@ -10,21 +10,21 @@ enum CloudItemKind: String, Sendable, CaseIterable {
 
     var title: String {
         switch self {
-        case .photo: "Ảnh"
-        case .video: "Video"
-        case .file: "File"
-        case .voice: "Tin nhắn thoại"
-        case .other: "Khác"
+        case .photo: return "Ảnh"
+        case .video: return "Video"
+        case .file: return "File"
+        case .voice: return "Tin nhắn thoại"
+        case .other: return "Khác"
         }
     }
 
     var symbol: String {
         switch self {
-        case .photo: "photo.fill"
-        case .video: "play.rectangle.fill"
-        case .file: "doc.fill"
-        case .voice: "waveform"
-        case .other: "questionmark.square.fill"
+        case .photo: return "photo.fill"
+        case .video: return "play.rectangle.fill"
+        case .file: return "doc.fill"
+        case .voice: return "waveform"
+        case .other: return "questionmark.square.fill"
         }
     }
 }
@@ -62,11 +62,11 @@ struct CloudBreakdown: Equatable, Sendable {
 
     func bytes(_ kind: CloudItemKind) -> Int64 {
         switch kind {
-        case .photo: photo
-        case .video: video
-        case .file: file
-        case .voice: voice
-        case .other: 0
+        case .photo: return photo
+        case .video: return video
+        case .file: return file
+        case .voice: return voice
+        case .other: return 0
         }
     }
 }
@@ -180,7 +180,7 @@ extension ZaloEngine {
         guard let json = await callCloud("list", options) as? [String: Any] else {
             return CloudPage(items: [], hasMore: false, error: "Chưa kết nối được tới zCloud.")
         }
-        let rows = (json["items"] as? [[String: Any]] ?? []).compactMap(Self.cloudItem)
+        let rows = (json["items"] as? [[String: Any]] ?? []).compactMap { Self.cloudItem($0) }
         return CloudPage(items: rows, hasMore: json["hasMore"] as? Bool ?? false, error: json["error"] as? String)
     }
 
@@ -234,9 +234,9 @@ extension ZaloEngine {
 
     /// Sign-out: drop everything zCloud kept (state, thumbnails, staged previews of the previous account).
     func resetCloud() {
-        cloud = CloudState()
         CloudThumbnails.shared.reset()
         CloudFiles.purgeAll()
+        cloud = CloudState()
     }
 
     // MARK: State

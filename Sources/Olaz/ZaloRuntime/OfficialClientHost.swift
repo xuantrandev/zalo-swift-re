@@ -22,7 +22,7 @@ final class OfficialClientHost: NSObject {
 
     static let scheme = "zalo-app"
     /// Development hook: receives host diagnostics (missing files, crashes).
-    nonisolated(unsafe) static var diagnostics: ((String) -> Void)?
+    static var diagnostics: ((String) -> Void)?
 
     let install: OfficialZaloInstall.Info
     let bridge = ZaloBridge()
@@ -75,7 +75,6 @@ final class OfficialClientHost: NSObject {
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.preferences.inactiveSchedulingPolicy = .none
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.setURLSchemeHandler(schemeHandler, forURLScheme: Self.scheme)
         let content = config.userContentController
@@ -90,7 +89,6 @@ final class OfficialClientHost: NSObject {
 
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1100, height: 720), configuration: config)
         webView.customUserAgent = ua
-        webView.isInspectable = true
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -163,7 +161,7 @@ final class OfficialClientHost: NSObject {
             return JSBox(value: value)
         }
         let deadline = Date().addingTimeInterval(15)
-        while pendingOpenPanel?.id == id, !finishedPicks.contains(id), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        while pendingOpenPanel?.id == id, !finishedPicks.contains(id), Date() < deadline { try? await Task.sleep(nanoseconds: UInt64(Double(20) * 1_000_000)) }
         if pendingOpenPanel?.id == id { pendingOpenPanel = nil }
         openPanelBusy = false
         if !openPanelWaiters.isEmpty { openPanelWaiters.removeFirst().resume() }
@@ -199,7 +197,7 @@ final class OfficialClientHost: NSObject {
 extension OfficialClientHost: WKUIDelegate {
     /// The page never shows its own file dialog: only a pick Swift made (`evaluate(_:providingFiles:)`) answers it.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let urls = pendingOpenPanel?.urls
         pendingOpenPanel = nil
         guard let urls, !urls.isEmpty else { completionHandler(nil); return }
@@ -256,17 +254,17 @@ final class AsarSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         // Same-origin endpoint: index.html's CSP (`connect-src 'self' …`) blocks other hosts.
-        if url.path() == Self.bridgeSyncPath {
+        if url.path == Self.bridgeSyncPath {
             let body = task.request.httpBody ?? Data()
-            let data = MainActor.assumeIsolated { bridge?.handleSyncRequest(body) } ?? Data("{}".utf8)
+            let data = MainActor.onMainThread { bridge?.handleSyncRequest(body) } ?? Data("{}".utf8)
             respond(task, url: url, data: data, mime: "application/json")
             return
         }
-        let path = url.path()
+        let path = url.path
         let candidates = ["\(root)\(path)", String(path.dropFirst())]
         guard let data = candidates.lazy.compactMap({ self.asar.read($0) }).first else {
             hostLog.error("404 \(path, privacy: .public)")
-            OfficialClientHost.diagnostics?("[404] \(path)")
+            MainActor.onMainThread { OfficialClientHost.diagnostics?("[404] \(path)") }
             task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!)
             task.didFinish()
             return

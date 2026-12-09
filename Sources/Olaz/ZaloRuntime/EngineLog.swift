@@ -52,13 +52,13 @@ final class EngineLog {
     static func shape(_ args: [Any]) -> String {
         "(" + args.map { arg -> String in
             switch arg {
-            case is String: "string"
-            case let n as NSNumber: CFGetTypeID(n) == CFBooleanGetTypeID() ? "bool" : "number"
-            case let d as Data: "bytes[\(d.count)]"
-            case let a as [Any]: "array[\(a.count)]"
-            case let o as [String: Any]: "object{\(o.keys.sorted().prefix(6).joined(separator: ","))}"
-            case is NSNull: "null"
-            default: "\(type(of: arg))"
+            case is String: return "string"
+            case let n as NSNumber: return CFGetTypeID(n) == CFBooleanGetTypeID() ? "bool" : "number"
+            case let d as Data: return "bytes[\(d.count)]"
+            case let a as [Any]: return "array[\(a.count)]"
+            case let o as [String: Any]: return "object{\(o.keys.sorted().prefix(6).joined(separator: ","))}"
+            case is NSNull: return "null"
+            default: return "\(type(of: arg))"
             }
         }.joined(separator: ", ") + ")"
     }

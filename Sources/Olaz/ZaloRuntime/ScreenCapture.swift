@@ -34,6 +34,11 @@ final class ScreenCapture {
 
     private let executable: URL
     private let logDirectory: URL
+    private let verify: (URL) throws -> Void
+    private let hasPermission: () -> Bool
+    private let requestPermission: () -> Void
+    private let clipboard: @MainActor () -> Data?
+    private var delayedStart: Task<Void, Never>?
     private var process: Process?
     private var stdin: FileHandle?
     private var buffer = ""
@@ -47,20 +52,33 @@ final class ScreenCapture {
     }
 
     init(executable: URL = ScreenCapture.helperExecutable(),
-         logDirectory: URL = ZaloPlatform.defaultUserData.deletingLastPathComponent().appendingPathComponent("logs/capture", isDirectory: true)) {
+         logDirectory: URL = ZaloPlatform.defaultUserData.deletingLastPathComponent().appendingPathComponent("logs/capture", isDirectory: true),
+         verify: @escaping (URL) throws -> Void = CaptureHelperSignature.verify,
+         hasPermission: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
+         requestPermission: @escaping () -> Void = { _ = CGRequestScreenCaptureAccess() },
+         clipboard: @escaping @MainActor () -> Data? = { ScreenCapture.clipboardPNG() }) {
         self.executable = executable
         self.logDirectory = logDirectory
+        self.verify = verify
+        self.hasPermission = hasPermission
+        self.requestPermission = requestPermission
+        self.clipboard = clipboard
         // Main's `stop()`: the tool does not outlive the app.
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.shutdown() }
+            MainActor.onMainThread { self?.shutdown() }
         }
+    }
+
+    deinit {
+        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
     }
 
     var isCapturing: Bool { conversationId != nil }
 
     /// `startScreenshot(params, convId)`: `withOlaz` false hides Olaz's windows first (main's "WithoutZalo").
     func start(in conversationId: String, withOlaz: Bool) {
+        guard !conversationId.isEmpty else { return }
         guard self.conversationId == nil else { log("capture: busy"); return }
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             onOutcome?(.failed("Không tìm thấy công cụ chụp màn hình của Zalo (ZaloHelper.app/Contents/MacOS/ZaloCap). Hãy mở lại Olaz để cài lại.", conversationId: conversationId))
@@ -68,8 +86,8 @@ final class ScreenCapture {
         }
         // The tool records the screen on Olaz's behalf (Olaz is the responsible process): without the permission it would only
         // see the wallpaper. Ask macOS once; the tool itself reports `cap:noPermission` too.
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
+        if !hasPermission() {
+            requestPermission()
             onOutcome?(.noPermission)
             return
         }
@@ -89,19 +107,31 @@ final class ScreenCapture {
         } else {
             // Main hides the window and starts the capture 200 ms after its "hide" event.
             hidOlaz = true
-            NSApp.hide(nil)
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
+            NSApp?.hide(nil)
+            delayedStart = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Double(350) * 1_000_000))
+                guard !Task.isCancelled, self?.conversationId == conversationId else { return }
                 self?.send(request)
             }
         }
     }
 
     func shutdown() {
-        process?.terminationHandler = nil
-        if process?.isRunning == true { process?.terminate() }
+        let old = process
         process = nil
+        old?.terminationHandler = nil
+        (old?.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+        (old?.standardError as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+        try? stdin?.close()
         stdin = nil
+        buffer = ""
+        if let old, old.isRunning {
+            old.terminate()
+            Task {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if old.isRunning { kill(old.processIdentifier, SIGKILL) }
+            }
+        }
         finish()
     }
 
@@ -109,6 +139,7 @@ final class ScreenCapture {
 
     private func launchIfNeeded() throws {
         if let process, process.isRunning { return }
+        try verify(executable)
         try FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
         let process = Process()
         process.executableURL = executable
@@ -119,24 +150,39 @@ final class ScreenCapture {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
+        let identity = ObjectIdentifier(process)
         // stdout carries the framed answers next to the tool's log lines; neither is logged verbatim (paths, OCR text).
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            guard let self else { return }
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.consume(data) } }
+            DispatchQueue.main.async {
+                MainActor.onMainThread {
+                    guard self.process.map({ ObjectIdentifier($0) }) == identity else { return }
+                    self.consume(data)
+                }
+            }
         }
         errors.fileHandleForReading.readabilityHandler = { handle in
             if handle.availableData.isEmpty { handle.readabilityHandler = nil }
         }
         process.terminationHandler = { [weak self] finished in
+            output.fileHandleForReading.readabilityHandler = nil
+            errors.fileHandleForReading.readabilityHandler = nil
+            guard let self else { return }
             let status = finished.terminationStatus
+            let identity = ObjectIdentifier(finished)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.process === finished else { return }
+                MainActor.onMainThread {
+                    guard self.process.map({ ObjectIdentifier($0) }) == identity else { return }
                     self.log("capture: tool exited \(status)")
                     self.process = nil
                     self.stdin = nil
+                    let conversation = self.conversationId
                     self.finish()
+                    if let conversation {
+                        self.onOutcome?(.failed("Công cụ chụp màn hình đã đóng. Hãy thử lại.", conversationId: conversation))
+                    }
                 }
             }
         }
@@ -149,7 +195,12 @@ final class ScreenCapture {
 
     private func send(_ request: [String: Any]) {
         guard let stdin, process?.isRunning == true, let data = try? JSONSerialization.data(withJSONObject: request) else { return }
-        do { try stdin.write(contentsOf: data + Data("\n".utf8)) } catch { log("capture: write failed") }
+        do { try stdin.write(contentsOf: data + Data("\n".utf8)) } catch {
+            let conversation = conversationId
+            log("capture: write failed")
+            shutdown()
+            if let conversation { onOutcome?(.failed("Không gửi được yêu cầu chụp màn hình. Hãy thử lại.", conversationId: conversation)) }
+        }
     }
 
     // MARK: Answers
@@ -195,7 +246,8 @@ final class ScreenCapture {
     }
 
     private func handle(_ frame: Frame) {
-        let conversation = conversationId ?? ""
+        // Ignore late/duplicate answers after cancellation, logout or a completed capture.
+        guard let conversation = conversationId else { return }
         switch frame.command {
         case "cap:acceptScrs":
             deliver { .send($0, conversationId: conversation) }
@@ -236,7 +288,7 @@ final class ScreenCapture {
     private func deliver(_ outcome: (URL) -> Outcome) {
         let conversation = conversationId ?? ""
         finish()
-        guard let png = Self.clipboardPNG(), let url = Self.writeShot(png) else {
+        guard let png = clipboard(), let url = Self.writeShot(png) else {
             onOutcome?(.failed("Không lấy được ảnh chụp màn hình. Hãy thử lại.", conversationId: conversation))   // STR_TOAST_ERROR
             return
         }
@@ -245,10 +297,12 @@ final class ScreenCapture {
 
     /// Ends the running capture and brings Olaz back (main's restore + `bringOnTop`).
     private func finish() {
+        delayedStart?.cancel()
+        delayedStart = nil
         guard conversationId != nil || hidOlaz else { return }
         conversationId = nil
-        if hidOlaz { hidOlaz = false; NSApp.unhide(nil) }
-        NSApp.activate()
+        if hidOlaz { hidOlaz = false; NSApp?.unhide(nil) }
+        NSApp?.activate(ignoringOtherApps: true)
     }
 
     // MARK: Files

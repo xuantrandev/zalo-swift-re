@@ -100,7 +100,7 @@ final class SharedWorkerRouter {
             // the 100 ms window belongs to the new lifetime.)
             let before = Set(self.pending.keys)
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(nanoseconds: UInt64(Double(100) * 1_000_000))
                 for (key, entry) in self.pending where before.contains(key) && entry.handlerId != sender {
                     self.pending.removeValue(forKey: key)
                     self.respond(entry, result: nil, error: ["name": "WorkerInterrupted", "message": "Worker is interrupted"])

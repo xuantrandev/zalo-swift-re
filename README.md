@@ -40,6 +40,12 @@ using Olaz.
 
 ## Build & run
 
+For the Monterey port (macOS 12, Intel), use Xcode 14.2 / Swift 5.7 and run
+`./scripts/check-monterey.sh`. See [the port plan](plan.md), [verified status](current-state.md),
+and [release acceptance steps](monterey-acceptance.md). The script checks the full XCTest target and
+both bundle configurations; the final app is a release build. `python3 scripts/verify-app.py build/Olaz.app`
+checks architecture, minimum OS, signature, entitlements and packaged resource lookup.
+
 ```bash
 git clone https://github.com/qnguyen3/zalo-swift-re.git
 cd zalo-swift-re

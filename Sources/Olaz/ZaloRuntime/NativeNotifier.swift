@@ -1,5 +1,5 @@
 import AppKit
-import Observation
+import Combine
 import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 import os
@@ -54,7 +54,7 @@ struct NativeNotificationRequest: Equatable {
                   let data = Data(base64Encoded: String(text[text.index(after: comma)...])), !data.isEmpty else { return nil }
             return .inline(data)
         }
-        if let url = URL(string: text), url.scheme == "https" || url.scheme == "http", url.host() != nil {
+        if let url = URL(string: text), url.scheme == "https" || url.scheme == "http", url.host != nil {
             return .remote(url)
         }
         if text.contains("://") { return nil }
@@ -96,8 +96,8 @@ enum NotificationPolicy {
 
     /// Only Zalo CDN hosts over https may be fetched for the notification sound.
     static func isSoundURLAllowed(_ url: URL) -> Bool {
-        guard url.scheme == "https", let host = url.host() else { return false }
-        return MediaLoader.isZaloCDN(host) && url.path().hasSuffix("/sound/noti.mp3")
+        guard url.scheme == "https", let host = url.host else { return false }
+        return MediaLoader.isZaloCDN(host) && url.path.hasSuffix("/sound/noti.mp3")
     }
 }
 
@@ -216,7 +216,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
         if let entry = live[id] {
             // The renderer registers the id when `createNotification` resolves; let that happen first.
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(nanoseconds: UInt64(Double(60) * 1_000_000))
             push("_noti_on-show", id: id, entry: entry)
         }
     }
@@ -251,7 +251,7 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
     private static func withTimeout<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async -> T) async -> T? {
         await withTaskGroup(of: T?.self) { group in
             group.addTask { await work() }
-            group.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(Double(seconds) * 1_000_000_000)); return nil }
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
@@ -313,32 +313,23 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
         observeHiddenConversations()
     }
 
-    /// A chat that becomes hidden (here or on another device) takes its banners out of Notification Center.
+    private var hiddenObservation: AnyCancellable?
+    private var openObservation: AnyCancellable?
+
+    /// Published values arrive before the property is assigned; use the received snapshot directly.
     private func observeHiddenConversations() {
-        guard let engine else { return }
-        withObservationTracking {
-            _ = engine.conversationActions.hiddenIds
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self, let engine = self.engine else { return }
-                let hidden = engine.conversationActions.hiddenIds
-                for id in NotificationPolicy.newlyHidden(old: self.knownHidden, new: hidden) { self.clearDelivered(conversation: id) }
-                self.knownHidden = hidden
-                self.observeHiddenConversations()
+        hiddenObservation = engine?.$conversationActions.map(\.hiddenIds).removeDuplicates().sink { [weak self] hidden in
+            guard let self else { return }
+            for id in NotificationPolicy.newlyHidden(old: self.knownHidden, new: hidden) {
+                self.clearDelivered(conversation: id)
             }
+            self.knownHidden = hidden
         }
     }
 
     private func observeOpenConversation() {
-        guard let engine else { return }
-        withObservationTracking {
-            _ = engine.openConversationId
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                if let id = self.engine?.openConversationId { self.clearDelivered(conversation: id) }
-                self.observeOpenConversation()
-            }
+        openObservation = engine?.$openConversationId.removeDuplicates().sink { [weak self] id in
+            if let id = id { self?.clearDelivered(conversation: id) }
         }
     }
 
@@ -352,11 +343,11 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
                                                   (NSApplication.didResignActiveNotification, false)]
         focusObservers = names.map { name, active in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sendFocus(active) }
+                MainActor.onMainThread { self?.sendFocus(active) }
             }
         }
         activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
-            MainActor.assumeIsolated { self?.noteUserActivity() }
+            MainActor.onMainThread { self?.noteUserActivity() }
             return event
         }
         sendFocus(NSApp.isActive)
@@ -393,11 +384,11 @@ final class NativeNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// The app's chat window: not the debug renderer, a panel, or the media viewer (which can be key and main too, but
     /// is not where messages are read, and must not be what "bring Olaz to the front" raises).
     private func mainWindow() -> NSWindow? {
-        NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) && !($0 is MediaViewerWindow) && $0.title != Self.debugWindowTitle }
+        NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) && $0.title != Self.debugWindowTitle }
     }
 
     func bringAppToFront() {
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         if let window = mainWindow() {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)

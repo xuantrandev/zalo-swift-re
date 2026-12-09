@@ -70,24 +70,69 @@ enum ZaloRuntime {
         let current = root.appendingPathComponent("current", isDirectory: true)
         let pending = root.appendingPathComponent("pending", isDirectory: true)
         let work = root.appendingPathComponent("work", isDirectory: true)
+        // Backups live outside work: a process can stop between either of the two renames below.
+        // Recover before deleting downloads/staging, including backups left by older Olaz builds.
+        do {
+            try recoverReplacement(at: current)
+            try recoverReplacement(at: pending)
+            if !isComplete(current), fm.fileExists(atPath: work.path) {
+                let retired = try fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)
+                    .filter { $0.lastPathComponent.hasPrefix("retired-") && isComplete($0) }
+                if let backup = retired.first {
+                    if fm.fileExists(atPath: current.path) { try fm.removeItem(at: current) }
+                    try fm.moveItem(at: backup, to: current)
+                }
+            }
+        } catch {
+            runtimeLog.error("runtime: recovery deferred: \(error.localizedDescription, privacy: .public)")
+            return // Preserve the only usable copy if recovery cannot finish this time.
+        }
         try? fm.removeItem(at: work)
         guard fm.fileExists(atPath: pending.path) else { return }
         guard isComplete(pending) else {
             try? fm.removeItem(at: pending)
             return
         }
-        let retired = work.appendingPathComponent("retired-\(UUID().uuidString)", isDirectory: true)
         do {
-            try fm.createDirectory(at: work, withIntermediateDirectories: true)
-            if fm.fileExists(atPath: current.path) { try fm.moveItem(at: current, to: retired) }
-            try fm.moveItem(at: pending, to: current)
+            try replaceRuntime(at: current, with: pending)
             runtimeLog.info("runtime: switched to Zalo \(version(of: current) ?? "?", privacy: .public)")
         } catch {
-            // Keep the old runtime; the upgrade is prepared again later.
-            if !fm.fileExists(atPath: current.path), fm.fileExists(atPath: retired.path) { try? fm.moveItem(at: retired, to: current) }
             runtimeLog.error("runtime: upgrade not applied: \(error.localizedDescription, privacy: .public)")
         }
-        try? fm.removeItem(at: retired)
+    }
+
+    /// Resolve either crash point: before promotion restore the old copy; after promotion keep the new copy.
+    static func recoverReplacement(at destination: URL) throws {
+        let fm = FileManager.default
+        let backup = destination.appendingPathExtension("previous")
+        guard fm.fileExists(atPath: backup.path) else { return }
+        if !isComplete(destination), isComplete(backup) {
+            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+            try fm.moveItem(at: backup, to: destination)
+        } else if isComplete(destination) {
+            try fm.removeItem(at: backup)
+        }
+    }
+
+    /// Same-volume renames retain a recoverable runtime until its replacement is in place.
+    /// Only the already signature-verified staging folder or prepared upgrade may be promoted here.
+    static func replaceRuntime(at destination: URL, with prepared: URL) throws {
+        let fm = FileManager.default
+        guard isComplete(prepared) else { throw ZaloRuntimeInstaller.Failure(message: "Bản sao Zalo không đầy đủ.") }
+        try recoverReplacement(at: destination)
+        let backup = destination.appendingPathExtension("previous")
+        if fm.fileExists(atPath: destination.path) {
+            if fm.fileExists(atPath: backup.path) { try fm.removeItem(at: backup) }
+            try fm.moveItem(at: destination, to: backup)
+        }
+        do {
+            try fm.moveItem(at: prepared, to: destination)
+        } catch {
+            try? recoverReplacement(at: destination)
+            throw error
+        }
+        // A failed cleanup is harmless and will be retried at launch.
+        try? recoverReplacement(at: destination)
     }
 
     /// `26.10.20` is newer than `26.9.10`: compared component-wise as numbers.
@@ -103,7 +148,11 @@ enum ZaloRuntime {
 
     /// `ZaloSetup-universal-26.10.20.dmg` → `26.10.20`.
     static func version(fromInstallerName name: String) -> String? {
-        name.firstMatch(of: /^ZaloSetup-[A-Za-z0-9]+-(\d+(?:\.\d+)+)\.dmg$/).map { String($0.1) }
+        let pattern = #"^ZaloSetup-[A-Za-z0-9]+-(\d+(?:\.\d+)+)\.dmg$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+              let range = Range(match.range(at: 1), in: name) else { return nil }
+        return String(name[range])
     }
 }
 
@@ -253,9 +302,9 @@ struct ZaloRuntimeInstaller: Sendable {
         }
         try CallHelperSignature.verify(executable: ZaloRuntime.helper("ZaloCall", in: staging))
         guard ZaloRuntime.isComplete(staging) else { throw Failure(message: "Bản sao Zalo không đầy đủ.") }
-        try? fm.removeItem(at: destination)
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.moveItem(at: staging, to: destination)
+        try Task.checkCancellation()
+        try ZaloRuntime.replaceRuntime(at: destination, with: staging)
         // ~270 MB that can always be fetched again: not worth a place in Time Machine.
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -278,7 +327,7 @@ struct ZaloRuntimeInstaller: Sendable {
 
     /// Download progress, at most once per MB so the window is not redrawn for every packet.
     private func downloadReporter() -> @Sendable (Int64, Int64?) -> Void {
-        let last = OSAllocatedUnfairLock(initialState: Int64.min)
+        let last = LockedState(initialState: Int64.min)
         let progress = progress
         return { received, total in
             let due = last.withLock { last in
@@ -312,7 +361,7 @@ struct ZaloRuntimeInstaller: Sendable {
         let resolver = DoHResolver()
         var url = url
         for _ in 0..<5 {
-            guard let host = url.host() else { break }
+            guard let host = url.host else { break }
             let response = try await PinnedHTTPSClient.download(url, addresses: try await resolver.resolve(host), to: file,
                                                                 idleTimeout: 60, maxBody: 2 << 30) { received, total in
                 progress(Int64(received), total.map(Int64.init))

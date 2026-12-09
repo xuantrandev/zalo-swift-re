@@ -229,10 +229,10 @@ struct GroupAvatarImage: Equatable {
 
         var text: String {
             switch self {
-            case .unreadable: GroupAvatarImage.unreadableText
-            case .tooSmall: GroupAvatarImage.tooSmallText
-            case .tooLight: GroupAvatarImage.tooLightText
-            case .tooHeavy: GroupAvatarImage.tooHeavyText
+            case .unreadable: return GroupAvatarImage.unreadableText
+            case .tooSmall: return GroupAvatarImage.tooSmallText
+            case .tooLight: return GroupAvatarImage.tooLightText
+            case .tooHeavy: return GroupAvatarImage.tooHeavyText
             }
         }
     }
@@ -281,11 +281,11 @@ enum GroupCreateOutcome: Equatable {
 
     var logName: String {
         switch self {
-        case .created: "created"
-        case .exists: "exists"
-        case .invalid: "invalid"
-        case .failed: "failed"
-        case .pending: "pending"
+        case .created: return "created"
+        case .exists: return "exists"
+        case .invalid: return "invalid"
+        case .failed: return "failed"
+        case .pending: return "pending"
         }
     }
 }
@@ -300,7 +300,7 @@ extension ZaloEngine {
     func groupCreateLimitsWhenReady(attempts: Int = 20) async -> GroupCreateLimits? {
         for attempt in 0..<attempts {
             if let limits = await groupCreateLimits() { return limits }
-            if attempt + 1 < attempts { try? await Task.sleep(for: .seconds(1)) }
+            if attempt + 1 < attempts { try? await Task.sleep(nanoseconds: UInt64(Double(1) * 1_000_000_000)) }
             if Task.isCancelled { return nil }
         }
         return nil
@@ -317,7 +317,7 @@ extension ZaloEngine {
         switch outcome {
         case .created(let id, let failed):
             await openCreatedGroup(id)
-            if !failed.isEmpty { conversationUI.show(.neutral, Self.notAddedText(failed.map(contactName(_:)))) }
+            if !failed.isEmpty { conversationUI.show(.neutral, Self.notAddedText(failed.map { contactName($0) })) }
         case .exists(let id, let text):
             await openCreatedGroup(id)
             conversationUI.show(.neutral, text)
@@ -343,7 +343,7 @@ extension ZaloEngine {
     /// Waits (briefly) for the new conversation to reach the list, then shows it.
     private func openCreatedGroup(_ id: String) async {
         for _ in 0..<50 where !conversations.contains(where: { $0.id == id }) && !contacts.groups.contains(where: { $0.id == id }) {
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(nanoseconds: UInt64(Double(100) * 1_000_000))
         }
         navigationRequest = id
     }

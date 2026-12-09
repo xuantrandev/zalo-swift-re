@@ -40,7 +40,7 @@ extension FingerprintProxy {
         private var pendingStreamHeads: [String: CheckedContinuation<StreamStart, Swift.Error>] = [:]
         private var activeStreams: [String: AsyncThrowingStream<StreamEvent, Swift.Error>.Continuation] = [:]
         private var helloContinuation: CheckedContinuation<String, Swift.Error>?
-        let helloReceived = OSAllocatedUnfairLock(initialState: false)
+        let helloReceived = LockedState(initialState: false)
 
         /// Called on the main queue with websocket events and socket closure.
         var onFrame: ((Frame) -> Void)?
@@ -138,7 +138,7 @@ extension FingerprintProxy {
                     resumeResponse(id, brokenFrame("RES"))
                 }
             case "RESHEAD":
-                if let head = Self.decode(WireResponse.self, rest).map(Self.makeHead) {
+                if let head = Self.decode(WireResponse.self, rest).map({ Self.makeHead($0) }) {
                     startStreamBody(id, head)
                 } else {
                     resumeResponse(id, brokenFrame("RESHEAD"))
@@ -206,7 +206,7 @@ extension FingerprintProxy {
         private func deliver(_ frame: Frame) {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                MainActor.assumeIsolated {
+                MainActor.onMainThread {
                     self.onFrame?(frame)
                 }
             }

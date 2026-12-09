@@ -304,27 +304,27 @@ struct PollActionResult: Equatable, Sendable {
     /// Official toast / modal texts (lang_vi.json).
     func message(for action: PollAction) -> String {
         switch error {
-        case "closed": "Có lỗi xảy ra do bình chọn đã bị khoá"
-        case "expired": "Bình chọn đã hết hạn"
-        case "network": "Không có mạng, vui lòng kiểm tra lại kết nối và thử lại"
-        case "duplicate": "Phương án được thêm đã tồn tại"
+        case "closed": return "Có lỗi xảy ra do bình chọn đã bị khoá"
+        case "expired": return "Bình chọn đã hết hạn"
+        case "network": return "Không có mạng, vui lòng kiểm tra lại kết nối và thử lại"
+        case "duplicate": return "Phương án được thêm đã tồn tại"
         case "forbidden":
             switch action {
-            case .create: "Bạn không đủ quyền tạo bình chọn"
-            case .pin, .unpin: "Bạn không có quyền thực hiện thao tác này."   // STR_ONLY_ADMIN_INTERACT_PIN_BOARD
-            default: "Bạn không có quyền khóa bình chọn này"
+            case .create: return "Bạn không đủ quyền tạo bình chọn"
+            case .pin, .unpin: return "Bạn không có quyền thực hiện thao tác này."   // STR_ONLY_ADMIN_INTERACT_PIN_BOARD
+            default: return "Bạn không có quyền khóa bình chọn này"
             }
-        case "limit": "Bảng ghim đã đầy. Hãy bỏ bớt ghim trong Zalo rồi thử lại."
-        case "partial": "Đã bỏ ghim cũ nhưng chưa ghim được bình chọn. Vui lòng thử ghim lại."
-        case "unknown": "Chưa xác nhận được kết quả. Vui lòng kiểm tra lại bình chọn sau."
+        case "limit": return "Bảng ghim đã đầy. Hãy bỏ bớt ghim trong Zalo rồi thử lại."
+        case "partial": return "Đã bỏ ghim cũ nhưng chưa ghim được bình chọn. Vui lòng thử ghim lại."
+        case "unknown": return "Chưa xác nhận được kết quả. Vui lòng kiểm tra lại bình chọn sau."
         default:
             switch action {
-            case .vote: "Có lỗi xảy ra trong quá trình bình chọn."
-            case .lock: "Có lỗi xảy ra trong quá trình khóa bình chọn. Vui lòng thử lại."
-            case .share: "Có lỗi xảy ra trong quá trình chia sẻ bình chọn. Vui lòng thử lại."
-            case .create: "Có lỗi xảy ra trong quá trình tạo bình chọn. Vui lòng kiểm tra lại."
-            case .pin: "Ghim bình chọn không thành công. Vui lòng thử lại."
-            case .unpin: "Bỏ ghim không thành công. Vui lòng thử lại."
+            case .vote: return "Có lỗi xảy ra trong quá trình bình chọn."
+            case .lock: return "Có lỗi xảy ra trong quá trình khóa bình chọn. Vui lòng thử lại."
+            case .share: return "Có lỗi xảy ra trong quá trình chia sẻ bình chọn. Vui lòng thử lại."
+            case .create: return "Có lỗi xảy ra trong quá trình tạo bình chọn. Vui lòng kiểm tra lại."
+            case .pin: return "Ghim bình chọn không thành công. Vui lòng thử lại."
+            case .unpin: return "Bỏ ghim không thành công. Vui lòng thử lại."
             }
         }
     }
@@ -482,9 +482,9 @@ extension ZaloEngine {
         if optimistic, var state = polls.pins[id], state.ready { state.pinned = expected; polls.pins[id] = state }
         Task { [weak self] in
             for delay in [1.0, 2.5, 5.0] {
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(nanoseconds: UInt64(Double(delay) * 1_000_000_000))
                 guard let self, !Task.isCancelled else { return }
-                if await refreshPollPin(id, in: conversationId).pinned == expected { return }
+                if await self.refreshPollPin(id, in: conversationId).pinned == expected { return }
             }
         }
     }
@@ -529,7 +529,7 @@ extension ZaloEngine {
             let id = info.pollId
             PollClock.refreshTasks[id]?.cancel()
             PollClock.refreshTasks[id] = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(nanoseconds: UInt64(Double(1500) * 1_000_000))
                 guard !Task.isCancelled else { return }
                 PollClock.refreshTasks[id] = nil
                 self?.callPoll("refresh", id, true)

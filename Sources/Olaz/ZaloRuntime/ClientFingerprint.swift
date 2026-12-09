@@ -39,7 +39,7 @@ enum ClientFingerprint {
     /// The client version of the runtime in use. Set by `ZaloEngine.boot` from the installed
     /// `app.asar` (`main-dist/main.js`), so a newer installed runtime keeps reporting its own
     /// number rather than the pinned build's.
-    private static let versionLock = OSAllocatedUnfairLock(initialState: defaultClientVersion)
+    private static let versionLock = LockedState(initialState: defaultClientVersion)
     static var clientVersion: String {
         get { versionLock.withLock { $0 } }
         set { versionLock.withLock { $0 = newValue } }

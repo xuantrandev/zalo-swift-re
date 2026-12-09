@@ -16,9 +16,9 @@ enum SharedMediaKind: String, CaseIterable, Identifiable, Sendable {
     /// Whether a chat message belongs in this list (the same split the official panel makes by message type).
     func accepts(_ kind: ChatMessage.Kind) -> Bool {
         switch (self, kind) {
-        case (.images, .photo), (.images, .video), (.files, .file): true
-        case (.links, .link(_, let url, _, _, _)): url != nil
-        default: false
+        case (.images, .photo), (.images, .video), (.files, .file): return true
+        case (.links, .link(_, let url, _, _, _)): return url != nil
+        default: return false
         }
     }
 }

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // Stickers: the picker of the composer and the suggestions while typing, bridged to `HostScripts/sticker-adapter.js`
@@ -157,11 +158,11 @@ struct TypingStickerState: Equatable {
 }
 
 /// What the composer and the settings page share about the suggestion setting, so a change applies to open chats at once.
-@MainActor @Observable final class StickerSuggestState {
+@MainActor final class StickerSuggestState: ObservableObject {
     static let shared = StickerSuggestState()
-    private(set) var setting: StickerSuggestSetting?
-    @ObservationIgnored private var lastAttempt: Date?
-    @ObservationIgnored private var loading = false
+    @Published private(set) var setting: StickerSuggestSetting?
+    private var lastAttempt: Date?
+    private var loading = false
     /// Never faster than this between keystrokes, whatever the server config says (it is 0 today): typing bursts are coalesced.
     static let minimumDelay = 120
     /// A failed read is not repeated sooner than this (the composer asks on typing; the service may not be resolved yet right after launch).

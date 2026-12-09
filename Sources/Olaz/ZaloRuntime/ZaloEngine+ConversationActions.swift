@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // Conversation context-menu actions: pin / unpin, "Khác" / "Ưu tiên", mark read / unread, hide / unhide, delete.
@@ -133,8 +134,7 @@ struct ConversationActionsState: Equatable {
 
 /// Client-side state of the actions: toast, removals, the single hidden conversation unlocked with the PIN. Kept out of
 /// `ConversationActionsState` so a toast never re-renders the sidebar list.
-@MainActor @Observable
-final class ConversationActionUI {
+@MainActor final class ConversationActionUI: ObservableObject {
     struct Toast: Equatable, Sendable {
         enum Kind: Sendable { case success, neutral, failure }
         let seq: Int
@@ -148,12 +148,12 @@ final class ConversationActionUI {
         let ids: Set<String>
     }
 
-    private(set) var toast: Toast?
-    private(set) var removal: Removal?
+    @Published private(set) var toast: Toast?
+    @Published private(set) var removal: Removal?
     /// The one hidden conversation opened with the PIN (official `byPassPIN` applies to the opened item only).
-    private(set) var unlockedId: String?
+    @Published private(set) var unlockedId: String?
     /// Hidden conversations listed by the current PIN search; selecting one unlocks just that one.
-    private(set) var pinSearchIds: [String] = []
+    @Published private(set) var pinSearchIds: [String] = []
     private var seq = 0
 
     func show(_ kind: Toast.Kind, _ text: String) { seq += 1; toast = Toast(seq: seq, kind: kind, text: text) }
@@ -164,11 +164,13 @@ final class ConversationActionUI {
     }
     func unlock(_ id: String) { unlockedId = id }
     func isUnlocked(_ id: String) -> Bool { unlockedId == id }
+    private(set) var pinSearchGeneration = 0
+    func beginPinSearch() -> Int { pinSearchGeneration += 1; return pinSearchGeneration }
     func setPinSearch(_ ids: [String]) { if ids != pinSearchIds { pinSearchIds = ids } }
     /// The selection moved to another conversation.
     func dropUnlock() { unlockedId = nil }
     /// Search cleared, app resigned active, PIN reset, logout.
-    func relock() { unlockedId = nil; if !pinSearchIds.isEmpty { pinSearchIds = [] } }
+    func relock() { pinSearchGeneration += 1; unlockedId = nil; if !pinSearchIds.isEmpty { pinSearchIds = [] } }
     func reset() { relock(); toast = nil; removal = nil }
 }
 
@@ -239,11 +241,11 @@ enum ConversationPrompt: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .delete(let id): "delete-\(id)"
-        case .pinBoard(let id): "pin-\(id)"
-        case .hide(let id): "hide-\(id)"
-        case .unhide(let id): "unhide-\(id)"
-        case .unlock(let id): "unlock-\(id)"
+        case .delete(let id): return "delete-\(id)"
+        case .pinBoard(let id): return "pin-\(id)"
+        case .hide(let id): return "hide-\(id)"
+        case .unhide(let id): return "unhide-\(id)"
+        case .unlock(let id): return "unlock-\(id)"
         }
     }
 }
@@ -373,9 +375,13 @@ extension ZaloEngine {
     /// Sidebar search: when `query` is the PIN, the hidden conversations; nil otherwise. Nothing is unlocked by a search: opening one of
     /// the results unlocks only that conversation.
     func hiddenConversations(matching query: String) async -> [String]? {
+        let generation = conversationUI.beginPinSearch()
         guard conversationActions.hiddenEnabled, query.count == 4 else { conversationUI.setPinSearch([]); return nil }
-        guard let root = await callConversationActionRaw("hiddenSearch", [query]) as? [String: Any],
-              let ids = root["ids"] as? [String] else { conversationUI.setPinSearch([]); return nil }
+        let answer = await callConversationActionRaw("hiddenSearch", [query])
+        guard generation == conversationUI.pinSearchGeneration, !Task.isCancelled else { return nil }
+        guard let root = answer as? [String: Any], let ids = root["ids"] as? [String] else {
+            conversationUI.setPinSearch([]); return nil
+        }
         conversationUI.setPinSearch(ids)
         return ids
     }

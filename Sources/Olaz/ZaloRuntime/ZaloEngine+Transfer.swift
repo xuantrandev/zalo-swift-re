@@ -29,13 +29,13 @@ extension ZaloEngine {
         switch reason {
         // The official sync machine is not idle: right after launch it runs its own catch-up sync with the phone
         // (`START_AUTO_SYNC`), and a manual sync can only start when that is over.
-        case "INVALID_STATE", "SYNC_RUNNING": "Zalo đang tự đồng bộ với điện thoại. Bạn có thể đồng bộ lại khi xong."
-        case "WORKER_NOT_READY": "Zalo đang chuẩn bị dữ liệu, hãy chờ giây lát."
-        case "DB_MIGRATING": "Zalo đang sắp xếp lại dữ liệu trên máy, hãy chờ giây lát."
-        case "MOBILE_NOT_SUPPORT": "Zalo trên điện thoại chưa hỗ trợ đồng bộ này. Hãy cập nhật Zalo trên điện thoại."
-        case "DISABLED", "SYNC_SRC_DISABLED": "Tài khoản này chưa được Zalo bật đồng bộ tin nhắn từ điện thoại."
-        case "NO_PERMISSION": "Thiết bị này chưa được phép đồng bộ tin nhắn."
-        default: "Chưa thể đồng bộ lúc này, hãy thử lại sau."
+        case "INVALID_STATE", "SYNC_RUNNING": return "Zalo đang tự đồng bộ với điện thoại. Bạn có thể đồng bộ lại khi xong."
+        case "WORKER_NOT_READY": return "Zalo đang chuẩn bị dữ liệu, hãy chờ giây lát."
+        case "DB_MIGRATING": return "Zalo đang sắp xếp lại dữ liệu trên máy, hãy chờ giây lát."
+        case "MOBILE_NOT_SUPPORT": return "Zalo trên điện thoại chưa hỗ trợ đồng bộ này. Hãy cập nhật Zalo trên điện thoại."
+        case "DISABLED", "SYNC_SRC_DISABLED": return "Tài khoản này chưa được Zalo bật đồng bộ tin nhắn từ điện thoại."
+        case "NO_PERMISSION": return "Thiết bị này chưa được phép đồng bộ tin nhắn."
+        default: return "Chưa thể đồng bộ lúc này, hãy thử lại sau."
         }
     }
 
@@ -134,11 +134,11 @@ extension MessageTransferState.Phase {
     /// Phase name as used by `transfer-adapter.js` (TransferJSON.phase).
     var adapterName: String {
         switch self {
-        case .offer: "offer"
-        case .waitingForPhone: "waitingForPhone"
-        case .transferring: "transferring"
-        case .finished: "finished"
-        case .failed: "failed"
+        case .offer: return "offer"
+        case .waitingForPhone: return "waitingForPhone"
+        case .transferring: return "transferring"
+        case .finished: return "finished"
+        case .failed: return "failed"
         }
     }
 }

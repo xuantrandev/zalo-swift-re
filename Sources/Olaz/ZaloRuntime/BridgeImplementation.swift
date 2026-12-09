@@ -17,7 +17,7 @@ enum BridgeImplementation {
     ]
 
     static func install(on bridge: ZaloBridge, platform: ZaloPlatform, mainProcess: ZaloMainProcess) {
-        globals.forEach(bridge.declareGlobal)
+        globals.forEach { bridge.declareGlobal($0) }
         bridge.value("$zenv.isPreloaded", true)
         bridge.value("$zenv.isRenderer", true)
 
@@ -72,12 +72,12 @@ enum BridgeImplementation {
         bridge.sync("$zelectronNative.clipboardFormats") { _ in
             (NSPasteboard.general.types ?? []).map { type -> String in
                 switch type {
-                case .string: "text/plain"
-                case .html: "text/html"
-                case .png: "image/png"
-                case .tiff: "image/tiff"
-                case .fileURL: "text/uri-list"
-                default: type.rawValue
+                case .string: return "text/plain"
+                case .html: return "text/html"
+                case .png: return "image/png"
+                case .tiff: return "image/tiff"
+                case .fileURL: return "text/uri-list"
+                default: return type.rawValue
                 }
             }
         }

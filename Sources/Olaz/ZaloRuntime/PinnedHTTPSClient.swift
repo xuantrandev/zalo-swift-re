@@ -13,8 +13,8 @@ enum PinnedHTTPSClient {
         case badURL, timedOut
         var errorDescription: String? {
             switch self {
-            case .badURL: "Pinned HTTPS: unsupported URL"
-            case .timedOut: "Pinned HTTPS: timed out"
+            case .badURL: return "Pinned HTTPS: unsupported URL"
+            case .timedOut: return "Pinned HTTPS: timed out"
             }
         }
     }
@@ -38,7 +38,7 @@ enum PinnedHTTPSClient {
                 return try await withThrowingTaskGroup(of: Response.self) { group in
                     group.addTask { try await fetch(url, host: host, address: address, port: port, maxBody: maxBody, clientHeaders: clientHeaders) }
                     group.addTask {
-                        try await Task.sleep(for: .seconds(timeout))
+                        try await Task.sleep(nanoseconds: UInt64(Double(timeout) * 1_000_000_000))
                         throw ClientError.timedOut
                     }
                     defer { group.cancelAll() }

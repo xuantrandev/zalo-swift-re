@@ -48,13 +48,22 @@ final class MediaResolver {
     }
     private final class Waiter: @unchecked Sendable { var released = false }
 
+    private var generation = UUID()
     private var settled: [String: (resolution: MediaResolution, until: Date)] = [:]
     private var flights: [String: Flight] = [:]
     private var running = 0
     private var queue: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    var queuedCount: Int { queue.count }
     let maxConcurrent: Int
 
     init(maxConcurrent: Int = 3) { self.maxConcurrent = maxConcurrent }
+
+    func reset() {
+        generation = UUID()
+        for flight in flights.values { flight.task.cancel() }
+        flights.removeAll()
+        settled.removeAll()
+    }
 
     /// The remembered verdict for `key`, if any.
     func known(_ key: String) -> MediaResolution? { settled[key]?.resolution }
@@ -62,6 +71,7 @@ final class MediaResolver {
     /// `force` (the retry button) ignores any remembered verdict except a final "expired": a remembered
     /// "unavailable" is retried, and a remembered file that turned out not to be loadable is looked up again.
     func resolve(key: String, force: Bool = false, run: @escaping @MainActor () async -> MediaResolution) async -> MediaResolution {
+        let token = generation
         if let known = settled[key], known.until > Date() {
             switch known.resolution {
             case .unavailable where force: break
@@ -77,7 +87,7 @@ final class MediaResolver {
             flight = Flight()
             flight.task = Task { @MainActor [weak self] () -> MediaResolution? in
                 guard let self, await self.acquire() else { return nil }
-                defer { self.release() }
+                defer { MainActor.onMainThread { self.release() } }
                 if Task.isCancelled { return nil }
                 return await run()
             }
@@ -91,7 +101,7 @@ final class MediaResolver {
             Task { @MainActor in self.leave(key, flight, waiter) }
         }
         leave(key, flight, waiter)
-        guard let resolution = outcome else { return .unavailable }          // dropped before it started
+        guard token == generation, let resolution = outcome else { return .unavailable }          // dropped before it started
         if flights[key] === flight { flights[key] = nil }
         switch resolution {
         case .unavailable: settled[key] = (resolution, Date().addingTimeInterval(Self.unavailableTTL))
@@ -167,10 +177,10 @@ extension ZaloEngine {
 extension MediaResolution {
     var logName: String {
         switch self {
-        case .file: "file"
-        case .expired: "expired"
-        case .unavailable: "unavailable"
-        case .unsupported: "unsupported"
+        case .file: return "file"
+        case .expired: return "expired"
+        case .unavailable: return "unavailable"
+        case .unsupported: return "unsupported"
         }
     }
 }
@@ -192,6 +202,29 @@ enum VideoPoster {
         return "video/mp4"
     }
 
+    /// Monterey has no public MIME override for extension-less caches or videos saved as `.jpg` thumbnails.
+    /// Give AVFoundation a correctly named hard link (copy only when linking is unavailable).
+    nonisolated static func asset(for file: URL) -> AVURLAsset {
+        guard file.isFileURL, let mime = mimeType(of: file) else { return AVURLAsset(url: file) }
+        let ext = mime == "video/quicktime" ? "mov" : (mime == "video/3gpp" ? "3gp" : "mp4")
+        if file.pathExtension.lowercased() == ext { return AVURLAsset(url: file) }
+        let fm = FileManager.default
+        let metadata = try? fm.attributesOfItem(atPath: file.path)
+        let size = (metadata?[.size] as? NSNumber)?.int64Value ?? 0
+        let stamp = (metadata?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let alias = file.appendingPathExtension("olaz-\(size)-\(Int64(stamp * 1000)).\(ext)")
+        if !fm.fileExists(atPath: alias.path) {
+            do { try fm.linkItem(at: file, to: alias) }
+            catch {
+                let temporary = alias.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).part")
+                defer { try? fm.removeItem(at: temporary) }
+                do { try fm.copyItem(at: file, to: temporary); try fm.moveItem(at: temporary, to: alias) }
+                catch { return AVURLAsset(url: file) }
+            }
+        }
+        return AVURLAsset(url: alias)
+    }
+
     /// `<file>.poster.jpg` next to the video, generated once.
     nonisolated static func poster(for video: URL) async -> URL? {
         let poster = video.appendingPathExtension("poster.jpg")
@@ -199,12 +232,14 @@ enum VideoPoster {
         func modified(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
         if let made = modified(poster), let source = modified(video), made >= source { return poster }
 
-        guard let mime = mimeType(of: video) else { return nil }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video, options: [AVURLAssetOverrideMIMETypeKey: mime]))
+        guard mimeType(of: video) != nil else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset(for: video))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1040, height: 1040)
         generator.requestedTimeToleranceAfter = CMTime(seconds: 1, preferredTimescale: 600)
-        guard let (image, _) = try? await generator.image(at: CMTime(seconds: 0.1, preferredTimescale: 600)) else { return nil }
+        let image: CGImage
+        do { image = try generator.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil) }
+        catch { return nil }
 
         let temp = poster.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).poster.part")
         guard let dest = CGImageDestinationCreateWithURL(temp as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
