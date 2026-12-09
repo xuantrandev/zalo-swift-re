@@ -638,6 +638,9 @@ struct GHASH {
     }
 
     func digest() -> [UInt8] {
-        (0..<8).map { UInt8(truncatingIfNeeded: yh >> UInt64(56 - 8 * $0)) } + (0..<8).map { UInt8(truncatingIfNeeded: yl >> UInt64(56 - 8 * $0)) }
+        var bytes: [UInt8] = []
+        for index in 0..<8 { bytes.append(UInt8(truncatingIfNeeded: yh >> UInt64(56 - 8 * index))) }
+        for index in 0..<8 { bytes.append(UInt8(truncatingIfNeeded: yl >> UInt64(56 - 8 * index))) }
+        return bytes
     }
 }

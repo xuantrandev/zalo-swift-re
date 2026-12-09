@@ -118,7 +118,7 @@ final class UnixSocketServer: @unchecked Sendable {
             source.resume()
             DispatchQueue.main.async { [weak self] in
                 guard let callback = self?.onConnect else { return }
-                MainActor.assumeIsolated { callback(id) }
+                MainActor.onMainThread { callback(id) }
             }
         }
     }
@@ -132,7 +132,7 @@ final class UnixSocketServer: @unchecked Sendable {
                 let data = Data(buffer[0..<count])
                 DispatchQueue.main.async { [weak self] in
                     guard let callback = self?.onData else { return }
-                    MainActor.assumeIsolated { callback(id, data) }
+                    MainActor.onMainThread { callback(id, data) }
                 }
                 if count < buffer.count { return }
             } else if count == 0 {
@@ -155,7 +155,7 @@ final class UnixSocketServer: @unchecked Sendable {
         guard notify else { return }
         DispatchQueue.main.async { [weak self] in
             guard let callback = self?.onEnd else { return }
-            MainActor.assumeIsolated { callback(id) }
+            MainActor.onMainThread { callback(id) }
         }
     }
 

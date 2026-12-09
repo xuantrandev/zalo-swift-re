@@ -107,6 +107,6 @@ final class ZaloPlatform {
         }
         let resolved = canonical(path)
         // Zalo saves received files under the user's Downloads folder by default.
-        return [userData.path, self.path("temp"), self.path("downloads")].map(canonical).contains { resolved == $0 || resolved.hasPrefix($0 + "/") }
+        return [userData.path, self.path("temp"), self.path("downloads")].map { canonical($0) }.contains { resolved == $0 || resolved.hasPrefix($0 + "/") }
     }
 }

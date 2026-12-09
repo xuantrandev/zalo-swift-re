@@ -25,8 +25,7 @@ fi
 
 echo "==> Building and signing $APP ($VERSION)"
 OLAZ_SIGN_IDENTITY="$IDENTITY" OLAZ_VERSION="$VERSION" ./scripts/make-app.sh release
-codesign --verify --deep --strict --verbose=2 "$APP"
-codesign -d --entitlements - "$APP" 2>/dev/null | grep -q allow-jit || { echo "error: JIT entitlement missing" >&2; exit 1; }
+python3 scripts/verify-app.py "$APP" --distribution
 
 mkdir -p "$DIST"
 rm -f "$ZIP" "$DMG"
@@ -63,6 +62,7 @@ ditto -c -k --keepParent "$APP" "$ZIP"   # re-zip the stapled app
 # 2. A drag-to-Applications DMG, signed, notarized and stapled too.
 echo "==> Creating $DMG"
 STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "Olaz" -srcfolder "$STAGE" -ov -quiet -format UDZO "$DMG"

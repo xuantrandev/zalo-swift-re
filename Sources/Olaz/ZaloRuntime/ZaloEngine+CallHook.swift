@@ -120,6 +120,11 @@ extension ZaloEngine {
         callChat("start", uid, video, CallSequence.next, object: "__zaloCall")
     }
 
+    /// Account state must not carry a ringing banner, picker or helper PID into another login.
+    func resetCalls() {
+        call = CallState()
+    }
+
     // MARK: Hooks
 
     /// Wires native-helper events (CallBridge) into `call`. Called once from `start()`.
@@ -136,6 +141,10 @@ extension ZaloEngine {
             next.nativeRunning = false
             next.nativePID = nil
             next.helperInstalled = CallBridge.isHelperInstalled()
+            next.busy = false
+            next.nativeState = nil
+            next.incoming = nil
+            next.picker = nil
         case .helperStarted(let pid):
             next.helperProblem = nil
             next.nativeRunning = true
@@ -143,14 +152,20 @@ extension ZaloEngine {
         case .ready:
             next.helperProblem = nil
             next.nativeRunning = true
-        case .exited:
+        case .exited(let status):
+            next.busy = false
+            next.picker = nil
+            // The bridge uses SIGINT for the helper's own killMe/restart request and SIGTERM on reset.
+            if status != 0 && status != SIGINT && status != SIGTERM {
+                next.notice = CallState.Notice(title: "Cuộc gọi đã đóng", message: "Trình gọi Zalo đã dừng. Bạn có thể thử gọi lại.")
+            }
             next.nativeRunning = false
             next.nativePID = nil
             next.nativeState = nil
             next.incoming = nil
         case .callState(let state):
             next.nativeState = state
-            if state == "free" { next.incoming = nil }
+            if state == "free" { next.incoming = nil; next.picker = nil }
         case .popup(let header, let content):
             if !content.isEmpty || !header.isEmpty {
                 next.notice = CallState.Notice(title: header.isEmpty ? "Cuộc gọi Zalo" : header, message: content)
@@ -208,7 +223,7 @@ extension ZaloEngine {
             if let picker = GroupCallPicker(json: json) {
                 next.picker = picker
                 // Like the official request handler (`$zwindow.focus()`): the helper asked while its own window may be in front.
-                NSApp?.activate()
+                NSApp?.activate(ignoringOtherApps: true)
             }
         case "pickerClosed":
             if next.picker?.id == json["token"] as? String { next.picker = nil }
@@ -258,7 +273,7 @@ extension ZaloEngine {
 
     private func scheduleIncomingExpiry(_ id: UUID) {
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(45))
+            try? await Task.sleep(nanoseconds: UInt64(Double(45) * 1_000_000_000))
             guard let self, self.call.incoming?.id == id else { return }
             self.call.incoming = nil
         }

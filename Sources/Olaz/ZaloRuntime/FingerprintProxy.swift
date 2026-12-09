@@ -141,7 +141,7 @@ final class FingerprintProxy {
         process.standardOutput = FileHandle.nullDevice
         let stderrPipe = Pipe()
         process.standardError = stderrPipe
-        let stderrTail = OSAllocatedUnfairLock(initialState: [String]())
+        let stderrTail = LockedState(initialState: [String]())
         stderrPipe.fileHandleForReading.readabilityHandler = { handle in
             let text = String(data: handle.availableData, encoding: .utf8) ?? ""
             guard !text.isEmpty else { return }
@@ -159,7 +159,7 @@ final class FingerprintProxy {
         self.process = process
 
         for _ in 0..<50 where !FileManager.default.fileExists(atPath: socketPath) {
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(nanoseconds: UInt64(Double(100) * 1_000_000))
         }
         guard FileManager.default.fileExists(atPath: socketPath), process.isRunning else {
             fpLog.error("fingerprint helper socket never appeared")
@@ -325,7 +325,7 @@ final class FingerprintProxy {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await body() }
             group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
+                try await Task.sleep(nanoseconds: UInt64(Double(seconds) * 1_000_000_000))
                 throw Error.unavailable("timeout")
             }
             guard let result = try await group.next() else { throw Error.unavailable("no result") }

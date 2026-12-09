@@ -24,10 +24,10 @@ enum MuteDuration: Int, CaseIterable, Identifiable, Sendable {
     /// Official strings `STR_MUTE_ONE_HOURS`, `STR_MUTE_FOUR_HOUR`, `STR_MUTE_TO_8_AM`, `STR_MUTE_NO_LIMIT`.
     var title: String {
         switch self {
-        case .oneHour: "Trong 1 giờ"
-        case .fourHours: "Trong 4 giờ"
-        case .until8AM: "Cho đến 8:00 AM"
-        case .untilReopened: "Cho đến khi được mở lại"
+        case .oneHour: return "Trong 1 giờ"
+        case .fourHours: return "Trong 4 giờ"
+        case .until8AM: return "Cho đến 8:00 AM"
+        case .untilReopened: return "Cho đến khi được mở lại"
         }
     }
 
@@ -213,11 +213,12 @@ extension ZaloEngine {
     }
 
     private func applyAuthorization(_ status: NativeNotifier.Authorization) {
-        let mapped: NotificationSettingsState.Authorization = switch status {
-        case .unavailable: .unavailable
-        case .notDetermined: .notDetermined
-        case .denied: .denied
-        case .authorized: .authorized
+        let mapped: NotificationSettingsState.Authorization
+        switch status {
+        case .unavailable: mapped = .unavailable
+        case .notDetermined: mapped = .notDetermined
+        case .denied: mapped = .denied
+        case .authorized: mapped = .authorized
         }
         if notificationSettings.authorization != mapped { notificationSettings.authorization = mapped }
         // The shim's `Notification.permission` is what the official code gates on.
@@ -239,7 +240,7 @@ extension ZaloEngine {
                 applyAuthorization(status)
                 callChat("refresh", object: "__zaloNotification")
                 // The page-load handler announces "focus" once the page finishes; restore the real state after it.
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(nanoseconds: UInt64(Double(4) * 1_000_000_000))
                 NativeNotifier.shared.syncFocusState()
             }
         case "requestPermission":

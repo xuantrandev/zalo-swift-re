@@ -179,7 +179,7 @@ func raceTimeout<T: Sendable>(_ seconds: Double, _ operation: @escaping @MainAct
     await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
         let gate = OnceGate(continuation)
         Task { @MainActor in gate.resume(await operation()) }
-        Task { try? await Task.sleep(for: .seconds(seconds)); gate.resume(nil) }
+        Task { try? await Task.sleep(nanoseconds: UInt64(Double(seconds) * 1_000_000_000)); gate.resume(nil) }
     }
 }
 
@@ -187,16 +187,16 @@ extension CardActionOutcome {
     /// Status word for the log (never the message text).
     var logName: String {
         switch self {
-        case .done: "done"
-        case .openChat: "openChat"
-        case .openProfile: "openProfile"
-        case .openURL: "openURL"
-        case .copy: "copy"
-        case .present: "present"
-        case .unsupported: "unsupported"
-        case .locked: "locked"
-        case .failed: "failed"
-        case .pending: "pending"
+        case .done: return "done"
+        case .openChat: return "openChat"
+        case .openProfile: return "openProfile"
+        case .openURL: return "openURL"
+        case .copy: return "copy"
+        case .present: return "present"
+        case .unsupported: return "unsupported"
+        case .locked: return "locked"
+        case .failed: return "failed"
+        case .pending: return "pending"
         }
     }
 }

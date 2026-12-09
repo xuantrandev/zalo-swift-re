@@ -25,7 +25,7 @@ enum ComposerOutcome: Equatable, Sendable {
         switch status {
         case "done": self = .done
         case "cancelled": self = .cancelled
-        case "invalid": self = text.map(Self.failed) ?? .cancelled
+        case "invalid": self = text.map { Self.failed($0) } ?? .cancelled
         case "pending": self = .pending(text ?? CardActionOutcome.defaultPending)
         case "not-open": self = .failed("Cuộc trò chuyện chưa sẵn sàng, hãy thử lại sau giây lát.")
         case "not-ready": self = .failed("Zalo chưa sẵn sàng, hãy thử lại sau giây lát.")
@@ -35,10 +35,10 @@ enum ComposerOutcome: Equatable, Sendable {
 
     var logName: String {
         switch self {
-        case .done: "done"
-        case .cancelled: "cancelled"
-        case .failed: "failed"
-        case .pending: "pending"
+        case .done: return "done"
+        case .cancelled: return "cancelled"
+        case .failed: return "failed"
+        case .pending: return "pending"
         }
     }
 }
@@ -119,10 +119,10 @@ enum ReminderRepeat: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .none: "Không lặp lại"
-        case .daily: "Hàng ngày"
-        case .weekly: "Hàng tuần"
-        case .monthly: "Hàng tháng"
+        case .none: return "Không lặp lại"
+        case .daily: return "Hàng ngày"
+        case .weekly: return "Hàng tuần"
+        case .monthly: return "Hàng tháng"
         }
     }
 }
@@ -144,10 +144,12 @@ extension ZaloEngine {
 
     /// Starts the official screenshot tool for the conversation `id`; the result arrives through `handleCapture`.
     func startScreenCapture(in id: String, withOlaz: Bool) {
+        guard !id.isEmpty, !isConversationLocked(id) else { return }
         screenCapture().start(in: id, withOlaz: withOlaz)
     }
 
     func shareScreenshot(_ share: ScreenshotShare, to ids: [String]) async -> ComposerOutcome {
+        guard !isConversationLocked(share.conversationId) else { return .cancelled }
         if let text = share.text {
             var sent = 0
             for id in ids where await sendText(text, to: id) { sent += 1 }
@@ -171,13 +173,18 @@ extension ZaloEngine {
         case .send(let url, let id), .sendToMe(let url, let id):
             var toMe = false
             if case .sendToMe = outcome { toMe = true }
+            let generation = captureGeneration
             Task {
+                guard generation == captureGeneration, !isConversationLocked(id) else { return }
                 let result = await composeWithFiles("sendShot", [id, toMe], files: [url])
+                guard generation == captureGeneration else { return }
                 report(result, in: id)
             }
         case .share(let url, let id):
+            guard !isConversationLocked(id) else { return }
             screenshotShare = ScreenshotShare(image: url, text: nil, conversationId: id)
         case .shareText(let text, let id):
+            guard !isConversationLocked(id) else { return }
             screenshotShare = ScreenshotShare(image: nil, text: text, conversationId: id)
         case .noPermission:
             screenCaptureNeedsPermission = true
@@ -219,7 +226,7 @@ extension ZaloEngine {
         guard !queuedComposerConfirms.isEmpty else { return }
         // The next one after a beat, so the alert closes and opens again with its own text.
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(nanoseconds: UInt64(Double(300) * 1_000_000))
             guard let self, self.composerConfirm == nil, !self.queuedComposerConfirms.isEmpty else { return }
             self.composerConfirm = self.queuedComposerConfirms.removeFirst()
         }
@@ -251,6 +258,8 @@ extension ZaloEngine {
 
     /// Logout: nothing of the previous account may be asked or shared in the next.
     func resetComposer() {
+        captureGeneration = UUID()
+        screenCaptureTool?.shutdown()
         dropComposerConfirms()
         screenshotShare = nil
         screenCaptureNeedsPermission = false

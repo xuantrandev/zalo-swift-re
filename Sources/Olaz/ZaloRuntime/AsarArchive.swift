@@ -23,8 +23,8 @@ final class AsarArchive: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable(let url): "Không đọc được \(url.path)"
-            case .badHeader: "app.asar không hợp lệ"
+            case .unreadable(let url): return "Không đọc được \(url.path)"
+            case .badHeader: return "app.asar không hợp lệ"
             }
         }
     }

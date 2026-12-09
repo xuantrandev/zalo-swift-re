@@ -117,7 +117,7 @@ final class ZaloBridge: NSObject, WKScriptMessageHandlerWithReply {
         guard let webView else { return false }
         webView.callAsyncJavaScript(
             "return window.__zaloBridge.ipcEmit(channel, args)",
-            arguments: ["channel": channel, "args": args.map(Self.toJS)],
+            arguments: ["channel": channel, "args": args.map { Self.toJS($0) }],
             in: nil, in: .page, completionHandler: nil
         )
         return subscribedChannels.contains(channel)
@@ -128,10 +128,10 @@ final class ZaloBridge: NSObject, WKScriptMessageHandlerWithReply {
         guard let webView else { throw BridgeError(message: "no renderer") }
         let result = try await webView.callAsyncJavaScript(
             "return await window.__zaloBridge.ipcInvokeRenderer(channel, args)",
-            arguments: ["channel": channel, "args": args.map(Self.toJS)],
+            arguments: ["channel": channel, "args": args.map { Self.toJS($0) }],
             in: nil, contentWorld: .page
         )
-        return result.map(Self.fromJS)
+        return result.map { Self.fromJS($0) }
     }
 
     /// Events for path-keyed members.
@@ -140,7 +140,7 @@ final class ZaloBridge: NSObject, WKScriptMessageHandlerWithReply {
         guard subscriptions.contains(path), let webView else { return false }
         webView.callAsyncJavaScript(
             withEvent ? "window.__zaloBridge.emit(path, args)" : "window.__zaloBridge.emitRaw(path, args)",
-            arguments: ["path": path, "args": args.map(Self.toJS)],
+            arguments: ["path": path, "args": args.map { Self.toJS($0) }],
             in: nil, in: .page, completionHandler: nil
         )
         return true
@@ -148,16 +148,20 @@ final class ZaloBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     // MARK: JS → Swift
 
-    func userContentController(
+    nonisolated func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage,
-        replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
+        replyHandler: @escaping (Any?, String?) -> Void
     ) {
+        MainActor.onMainThread { receive(message, replyHandler: replyHandler) }
+    }
+
+    private func receive(_ message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else {
             replyHandler(nil, "bad bridge message")
             return
         }
-        let args = (body["args"] as? [Any] ?? []).map(Self.fromJS)
+        let args = (body["args"] as? [Any] ?? []).map { Self.fromJS($0) }
 
         if let channel = body["channel"] as? String {
             switch kind {
@@ -227,7 +231,7 @@ final class ZaloBridge: NSObject, WKScriptMessageHandlerWithReply {
             response["error"] = "bad sync request"
             return (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{}".utf8)
         }
-        let args = (json["args"] as? [Any] ?? []).map(Self.fromJS)
+        let args = (json["args"] as? [Any] ?? []).map { Self.fromJS($0) }
         let handler: SyncHandler?
         let key: String
         if let channel = json["channel"] as? String {
@@ -256,9 +260,9 @@ final class ZaloBridge: NSObject, WKScriptMessageHandlerWithReply {
     static func fromJS(_ value: Any) -> Any {
         if let dict = value as? [String: Any] {
             if let b64 = dict["__bytes"] as? String { return Data(base64Encoded: b64) ?? Data() }
-            return dict.mapValues(fromJS)
+            return dict.mapValues { Self.fromJS($0) }
         }
-        if let array = value as? [Any] { return array.map(fromJS) }
+        if let array = value as? [Any] { return array.map { Self.fromJS($0) } }
         return value
     }
 

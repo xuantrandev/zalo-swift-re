@@ -4,6 +4,21 @@ import AppKit
 // Chat + phone→PC transfer, bridged to `HostScripts/chat-adapter.js` (`window.__zaloChat`).
 // Contract: ChatModels.swift. All actions run through the official client's own services.
 extension ZaloEngine {
+    /// Account-scoped state must never survive sign-out or be reused by the next QR login.
+    func resetChatState() {
+        for task in ChatTypingClock.tasks.values { task.cancel() }
+        ChatTypingClock.tasks = [:]
+        openConversationId = nil
+        messages = [:]
+        hasMoreHistory = [:]
+        historyTicks = [:]
+        typing = [:]
+        transfer = nil
+        canStartTransfer = false
+        transferStartBlockedReason = nil
+        navigationRequest = nil
+    }
+
     func openConversation(_ id: String) {
         if openConversationId != id { dropMessagePrompts() }
         openConversationId = id
@@ -140,7 +155,7 @@ extension ZaloEngine {
         typing[convId] = trimmed
         ChatTypingClock.tasks[convId]?.cancel()
         ChatTypingClock.tasks[convId] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(nanoseconds: UInt64(Double(5) * 1_000_000_000))
             guard !Task.isCancelled else { return }
             self?.clearTyping(convId)
         }

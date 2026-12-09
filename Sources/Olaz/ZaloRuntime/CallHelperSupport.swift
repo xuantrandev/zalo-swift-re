@@ -1,3 +1,4 @@
+import PlatformSupport
 import Darwin
 import Foundation
 import Security
@@ -19,8 +20,12 @@ enum CallHelperSignature {
 
     /// Full static validation of the helper bundle (all architectures) against `requirement`.
     static func verify(executable: URL, requirement: String = requirement) throws {
+        try verifyCode(at: bundleURL(forExecutable: executable), requirement: requirement)
+    }
+
+    static func verifyCode(at url: URL, requirement: String) throws {
         var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(bundleURL(forExecutable: executable) as CFURL, [], &code) == errSecSuccess, let code else {
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
             throw Failure(message: "Không đọc được chữ ký của trình gọi Zalo.")
         }
         var parsed: SecRequirement?
@@ -123,5 +128,15 @@ enum CallOrphans {
             index = end + 1
         }
         return args.count == Int(argc) ? args : nil
+    }
+}
+
+/// ZaloCap is a separately signed executable inside the signed call-helper bundle.
+enum CaptureHelperSignature {
+    static let requirement = #"anchor apple generic and identifier "ZaloCap" and certificate leaf[subject.OU] = "CVB6BX97VM""#
+
+    static func verify(executable: URL) throws {
+        try CallHelperSignature.verify(executable: executable)
+        try CallHelperSignature.verifyCode(at: executable, requirement: requirement)
     }
 }

@@ -4,37 +4,58 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG="${1:-release}"
+if [[ "$CONFIG" != debug && "$CONFIG" != release ]]; then
+    echo "usage: $0 [debug|release]" >&2
+    exit 2
+fi
 # Bundle id. Cookies, WebKit storage (the synced message DB), preferences and privacy permissions are keyed by it;
 # LegacyMigration.swift brings the session over from the SwiftZalo builds' `dev.swiftzalo.app`.
 BUNDLE_ID="app.olaz.mac"
 # Marketing version and build number; scripts/release.sh sets them for a tagged release.
 VERSION="${OLAZ_VERSION:-1.0}"
 BUILD_NUMBER="${OLAZ_BUILD:-$VERSION}"
-swift build -c "$CONFIG"
-BIN=".build/${CONFIG}/Olaz"
+DEST="build/Olaz.app"
+PREVIOUS="build/Olaz.app.previous"
+mkdir -p build
+# Recover before building, so a compiler failure cannot strand the last bundle.
+if [[ -d "$PREVIOUS" && ! -e "$DEST" ]]; then
+    mv "$PREVIOUS" "$DEST"
+fi
+swift build -c "$CONFIG" --arch x86_64
+BIN_DIR="$(swift build -c "$CONFIG" --arch x86_64 --show-bin-path)"
+BIN="$BIN_DIR/Olaz"
 
 # The fingerprint helper (Chromium's TLS/HTTP2 for all requests); its absence is survivable —
-# Olaz falls back to URLSession — but releases always carry it.
-scripts/build-fingerprint-helper.sh
+# Olaz falls back to URLSession. Monterey uses that fallback until a compatible helper is verified.
+# Core messaging starts with URLSession on Monterey. The Go 1.27 helper requires macOS 13.
+# Opt in after a compatible helper/toolchain has been verified on the target Mac.
+if [[ "${OLAZ_BUILD_FINGERPRINT_HELPER:-0}" == 1 ]]; then
+    scripts/build-fingerprint-helper.sh
+fi
 
-APP="build/Olaz.app"
-rm -rf "$APP"
+# Keep the last bundle until the replacement has been copied, signed and validated.
+# A failed build/sign/probe leaves build/Olaz.app usable.
+STAGE="$(mktemp -d build/.olaz-package.XXXXXX)"
+APP="$STAGE/Olaz.app"
+cleanup() { rm -rf "$STAGE"; }
+trap cleanup EXIT
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BIN" "$APP/Contents/MacOS/Olaz"
-if [[ -x FingerprintHelper/build/olaz-fingerprint-helper ]]; then
+if [[ "${OLAZ_BUILD_FINGERPRINT_HELPER:-0}" == 1 && -x FingerprintHelper/build/olaz-fingerprint-helper ]]; then
     cp FingerprintHelper/build/olaz-fingerprint-helper "$APP/Contents/MacOS/olaz-fingerprint-helper"
 else
-    echo "warning: fingerprint helper missing — the app will use URLSession" >&2
+    echo "Using URLSession (fingerprint helper disabled or unavailable)"
 fi
 cp Assets/olaz.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # SwiftPM resource bundle (JSModules/, Resources/) — found via ResourceLocator.
-RES_BUNDLE=".build/${CONFIG}/Olaz_Olaz.bundle"
+RES_BUNDLE="$BIN_DIR/Olaz_Olaz.bundle"
 if [[ -d "$RES_BUNDLE" ]]; then
     cp -R "$RES_BUNDLE" "$APP/Contents/Resources/"
 else
-    echo "warning: $RES_BUNDLE missing — JS modules will not load" >&2
+    echo "error: $RES_BUNDLE missing — JS modules will not load" >&2
+    exit 1
 fi
 
 cat > "$APP/Contents/Info.plist" << PLIST
@@ -50,7 +71,7 @@ cat > "$APP/Contents/Info.plist" << PLIST
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
@@ -82,5 +103,15 @@ else
     codesign --force --sign - --entitlements scripts/Olaz.entitlements "$APP"
 fi
 
-echo "Bundled $APP"
-echo "Launch with: open $APP"
+python3 scripts/verify-app.py "$APP"
+
+if [[ -e "$PREVIOUS" ]]; then rm -rf "$PREVIOUS"; fi
+if [[ -e "$DEST" ]]; then mv "$DEST" "$PREVIOUS"; fi
+if ! mv "$APP" "$DEST"; then
+    if [[ -d "$PREVIOUS" ]]; then mv "$PREVIOUS" "$DEST"; fi
+    exit 1
+fi
+if [[ -e "$PREVIOUS" ]]; then rm -rf "$PREVIOUS"; fi
+
+echo "Bundled $DEST"
+echo "Launch with: open $DEST"

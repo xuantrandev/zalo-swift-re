@@ -61,10 +61,12 @@ final class NetworkProxy: NSObject, WKScriptMessageHandlerWithReply {
         socketSession = URLSession(configuration: config, delegate: socketEvents, delegateQueue: nil)
         super.init()
         socketEvents.onOpen = { [weak self] taskID, proto in
-            Task { @MainActor in self?.socketDidOpen(taskID: taskID, protocol: proto) }
+            guard let self else { return }
+            Task { @MainActor in self.socketDidOpen(taskID: taskID, protocol: proto) }
         }
         socketEvents.onClose = { [weak self] taskID, code, reason in
-            Task { @MainActor in self?.socketDidClose(taskID: taskID, code: code, reason: reason) }
+            guard let self else { return }
+            Task { @MainActor in self.socketDidClose(taskID: taskID, code: code, reason: reason) }
         }
     }
 
@@ -90,11 +92,15 @@ final class NetworkProxy: NSObject, WKScriptMessageHandlerWithReply {
         emit(id, "close", ["code": code, "reason": reason, "wasClean": true])
     }
 
-    func userContentController(
+    nonisolated func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage,
-        replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
+        replyHandler: @escaping (Any?, String?) -> Void
     ) {
+        MainActor.onMainThread { receive(message, replyHandler: replyHandler) }
+    }
+
+    private func receive(_ message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         guard let body = message.body as? [String: Any], let op = body["op"] as? String else {
             replyHandler(nil, "bad message")
             return
@@ -174,7 +180,7 @@ final class NetworkProxy: NSObject, WKScriptMessageHandlerWithReply {
                 "body": data.base64EncodedString(),
             ]
         } catch let error as URLError {
-            netLog.error("\(request.httpMethod ?? "GET", privacy: .public) \(url.host() ?? "", privacy: .public)\(url.path(), privacy: .public) failed: \(error.code.rawValue)")
+            netLog.error("\(request.httpMethod ?? "GET", privacy: .public) \(url.host ?? "", privacy: .public)\(url.path, privacy: .public) failed: \(error.code.rawValue)")
             onRequestCompleted?(request.httpMethod ?? "GET", url, -error.code.rawValue)
             return ["error": error.localizedDescription, "timedOut": error.code == .timedOut]
         } catch {
@@ -266,7 +272,7 @@ final class NetworkProxy: NSObject, WKScriptMessageHandlerWithReply {
             .name: name,
             .value: cookieValue,
             .path: "/",
-            .domain: url.host() ?? "",
+            .domain: url.host ?? "",
         ]
         for attribute in parts.dropFirst() {
             let pieces = attribute.split(separator: "=", maxSplits: 1).map(String.init)
@@ -386,7 +392,7 @@ final class NetworkProxy: NSObject, WKScriptMessageHandlerWithReply {
         guard let id = (body["id"] as? NSNumber)?.intValue,
               let urlString = body["url"] as? String, let url = URL(string: urlString) else { return }
         let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map(\.name) ?? []
-        socketTrace?("ws#\(id) open \(url.host() ?? "")\(url.path()) params=\(params) open-sockets=\(sockets.count)")
+        socketTrace?("ws#\(id) open \(url.host ?? "")\(url.path) params=\(params) open-sockets=\(sockets.count)")
         let protocols = body["protocols"] as? [String] ?? []
         // The fingerprint helper (Chromium's TLS on the upgrade) when it is up; a short wait
         // covers the engine-boot race where the page's first socket opens while it starts.

@@ -1,5 +1,5 @@
 import AppKit
-import Observation
+import Combine
 import os
 
 private let engineLog = Logger(subsystem: "app.olaz", category: "engine")
@@ -8,8 +8,7 @@ private let engineLog = Logger(subsystem: "app.olaz", category: "engine")
 /// (`OfficialClientHost` + `ZaloMainProcess`) and turns its state into
 /// view-friendly values. All protocol work happens in the official code.
 @MainActor
-@Observable
-final class ZaloEngine {
+final class ZaloEngine: ObservableObject {
     enum Phase: Equatable {
         case starting
         /// Installing the official Zalo code Olaz runs (first launch, or the runtime folder was removed).
@@ -68,86 +67,89 @@ final class ZaloEngine {
         var displayName: String { name.isEmpty ? (isGroup ? "Nhóm" : "Người dùng Zalo") : name }
     }
 
-    private(set) var phase: Phase = .starting
-    private(set) var conversations: [ConversationSummary] = []
+    @Published private(set) var phase: Phase = .starting
+    @Published private(set) var conversations: [ConversationSummary] = []
     /// `conversations` by id: the adapter posts only the rows that changed (`reset` replaces everything).
-    @ObservationIgnored private var conversationIndex: [String: ConversationSummary] = [:]
-    private(set) var profile: Profile?
+    private var conversationIndex: [String: ConversationSummary] = [:]
+    @Published private(set) var profile: Profile?
     /// Why the session ended, shown on the login screen (e.g. kicked by another PC login).
-    private(set) var signOutNotice: String?
-    private(set) var clientVersion: String?
+    @Published private(set) var signOutNotice: String?
+    @Published private(set) var clientVersion: String?
     /// Last renderer diagnostics (shown in Settings ▸ Engine).
-    private(set) var recentLog: [String] = []
+    @Published private(set) var recentLog: [String] = []
+    let accountStore = AccountStore()
 
     // Chat state (see ChatModels.swift for the JS contract; logic in ZaloEngine+Chat.swift).
     /// The conversation currently opened in the official client.
-    internal(set) var openConversationId: String?
+    @Published var openConversationId: String?
     /// Texts the official client refused to send, kept per conversation until its composer takes them back.
-    var failedDrafts = FailedDraftStore()
+    @Published var failedDrafts = FailedDraftStore()
     /// Messages per conversation, oldest first.
-    internal(set) var messages: [String: [ChatMessage]] = [:]
+    @Published var messages: [String: [ChatMessage]] = [:]
     /// Whether older history can be loaded per conversation.
-    internal(set) var hasMoreHistory: [String: Bool] = [:]
+    @Published var hasMoreHistory: [String: Bool] = [:]
     /// Bumped when an older page arrived whose messages are all hidden cards (nothing else in `messages` changes), so the list can ask for the next page.
-    internal(set) var historyTicks: [String: Int] = [:]
+    @Published var historyTicks: [String: Int] = [:]
     /// Who is typing per conversation (display name), cleared after a few seconds.
-    internal(set) var typing: [String: String] = [:]
+    @Published var typing: [String: String] = [:]
     /// Phone → PC message transfer, nil when none is in progress / offered.
-    internal(set) var transfer: MessageTransferState?
+    @Published var transfer: MessageTransferState?
     /// Whether a manual phone → PC sync can start now (official `canSync` guards).
-    internal(set) var canStartTransfer = false
+    @Published var canStartTransfer = false
     /// Official reason the sync can't start (e.g. `WORKER_NOT_READY`), nil when it can.
-    internal(set) var transferStartBlockedReason: String?
+    @Published var transferStartBlockedReason: String?
 
     // Feature state — each fed by its own host script, logic in ZaloEngine+<Feature>.swift.
     /// My Documents / "Cloud của tôi" conversation id (official `sendToMeId`).
-    internal(set) var selfConversationId: String?
+    @Published var selfConversationId: String?
     /// Set by any view (contacts, notifications…) to ask the shell to show a conversation.
-    var navigationRequest: String?
+    @Published var navigationRequest: String?
     /// Conversation labels ("Phân loại") and list filters/folders (ZaloEngine+Conversations.swift).
-    internal(set) var conversationExtras = ConversationExtras()
+    @Published var conversationExtras = ConversationExtras()
     /// Context-menu actions of conversations: flags, pin board, hidden chats (ZaloEngine+ConversationActions.swift).
-    internal(set) var conversationActions = ConversationActionsState()
+    @Published var conversationActions = ConversationActionsState()
     /// Toast, removals and the unlocked hidden chat of those actions (observed separately from the snapshot).
     let conversationUI = ConversationActionUI()
     /// Dialog / sheet a conversation action asks the shell to show (delete confirm, full pin board, hidden-chat PIN).
-    var conversationPrompt: ConversationPrompt?
+    @Published var conversationPrompt: ConversationPrompt?
     /// Friends, groups, friend requests (ZaloEngine+Contacts.swift).
-    internal(set) var contacts = ContactsState()
+    @Published var contacts = ContactsState()
     /// Notification preferences mirrored from the official client (ZaloEngine+Notifications.swift).
-    internal(set) var notificationSettings = NotificationSettingsState()
+    @Published var notificationSettings = NotificationSettingsState()
     /// zCloud: plan, quota / usage, conversations with cloud data, settings (ZaloEngine+Cloud.swift).
-    internal(set) var cloud = CloudState()
+    @Published var cloud = CloudState()
     /// Voice / video calls: renderer support, native helper status, incoming call (ZaloEngine+CallHook.swift).
-    internal(set) var call = CallState()
+    @Published var call = CallState()
     /// Group polls read from the official poll service, by poll id (ZaloEngine+Poll.swift).
-    internal(set) var polls = PollStore()
+    @Published var polls = PollStore()
     /// Composer "+" actions (ZaloEngine+Composer.swift): an official confirm asked during a send, a screenshot to share, the
     /// screen-recording notice.
-    var composerConfirm: ComposerConfirm?
+    @Published var composerConfirm: ComposerConfirm?
     /// Confirms asked while another is on screen, shown one after the other.
-    @ObservationIgnored internal var queuedComposerConfirms: [ComposerConfirm] = []
-    var screenshotShare: ScreenshotShare?
-    var screenCaptureNeedsPermission = false
-    @ObservationIgnored internal var screenCaptureTool: ScreenCapture?
+    internal var queuedComposerConfirms: [ComposerConfirm] = []
+    @Published var screenshotShare: ScreenshotShare?
+    @Published var screenCaptureNeedsPermission = false
+    internal var screenCaptureTool: ScreenCapture?
+    internal var captureGeneration = UUID()
     /// Message context-menu actions (ZaloEngine+MessageActions.swift): the "Chia sẻ" picker, a confirm they ask, the undo of the last
     /// "Xóa chỉ ở phía tôi", the pinned list of the open conversation.
-    var forwardRequest: ForwardRequest?
-    var messageConfirm: MessageActionConfirm?
-    var deleteUndo: DeleteUndo?
-    internal(set) var pins: [String: PinnedList] = [:]
+    @Published var forwardRequest: ForwardRequest?
+    @Published var messageConfirm: MessageActionConfirm?
+    @Published var deleteUndo: DeleteUndo?
+    @Published var pins: [String: PinnedList] = [:]
     /// Message actions in flight ("conv|msg|action"): a second click while one runs is ignored.
-    @ObservationIgnored internal var messageActionsBusy: Set<String> = []
+    internal var messageActionsBusy: Set<String> = []
 
-    @ObservationIgnored internal var host: OfficialClientHost?
+    internal var host: OfficialClientHost?
     /// Dedupes/throttles `resolveMedia` (ZaloEngine+Media.swift).
-    @ObservationIgnored internal let mediaResolver = MediaResolver()
-    @ObservationIgnored private var mainProcess: ZaloMainProcess?
-    @ObservationIgnored private var platform: ZaloPlatform?
-    @ObservationIgnored private var loginTimeout: Task<Void, Never>?
-    @ObservationIgnored private var runtimeInstall: Task<Void, Never>?
+    internal let mediaResolver = MediaResolver()
+    private var mainProcess: ZaloMainProcess?
+    private var platform: ZaloPlatform?
+    private var loginTimeout: Task<Void, Never>?
+    private var runtimeInstall: Task<Void, Never>?
+    private var accountTerminationObserver: NSObjectProtocol?
 
-    var isDebugRendererVisible = false {
+    @Published var isDebugRendererVisible = false {
         didSet { if isDebugRendererVisible { host?.showDebugWindow() } }
     }
 
@@ -155,6 +157,16 @@ final class ZaloEngine {
 
     func start() {
         guard host == nil, runtimeInstall == nil else { return }
+        if accountTerminationObserver == nil {
+            accountTerminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.onMainThread {
+                    guard let self else { return }
+                    let cookies = (HTTPCookieStorage.shared.cookies ?? []).filter { ZaloMainProcess.isZaloDomain($0.domain) }
+                    self.accountStore.saveCookies(cookies)
+                }
+            }
+        }
         ZaloRuntime.prepareForLaunch()
         guard ZaloRuntime.isComplete(ZaloRuntime.current), let install = try? OfficialZaloInstall.locate() else {
             installRuntime()
@@ -174,13 +186,12 @@ final class ZaloEngine {
     private func installRuntime() {
         phase = .preparing(RuntimeSetup())
         let installer = ZaloRuntimeInstaller { [weak self] step in
+            guard let self else { return }
             // In order, and never over a later step or a failure.
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, case .preparing(var setup) = self.phase, setup.failure == nil else { return }
-                    setup.step = step
-                    self.phase = .preparing(setup)
-                }
+                guard case .preparing(var setup) = self.phase, setup.failure == nil else { return }
+                setup.step = step
+                self.phase = .preparing(setup)
             }
         }
         runtimeInstall = Task { [weak self] in
@@ -228,11 +239,14 @@ final class ZaloEngine {
         // runtime's own API version, exactly as the official main process of that build would.
         ClientFingerprint.clientVersion = install.clientVersion
 
-        let platform = ZaloPlatform(appVersion: install.version, clientVersion: install.clientVersion)
-        let mainProcess = ZaloMainProcess(platform: platform)
+        let account = accountStore.activeAccount
+        let dataStore = accountStore.activeWebsiteDataStore
+        let platform = ZaloPlatform(appVersion: install.version, clientVersion: install.clientVersion, userData: accountStore.activeDataURL)
+        let mainProcess = ZaloMainProcess(platform: platform, websiteDataStore: dataStore)
         let ua = OfficialClientHost.userAgent(clientType: platform.identity.clientType,
                                               clientVersion: platform.identity.clientVersion)
-        let host = OfficialClientHost(install: install, userAgent: ua) { bridge in
+        let host = OfficialClientHost(install: install, userAgent: ua, websiteDataStore: dataStore,
+                                      originHost: accountStore.activeOriginHost) { bridge in
             BridgeImplementation.install(on: bridge, platform: platform, mainProcess: mainProcess)
         }
         mainProcess.host = host
@@ -258,13 +272,16 @@ final class ZaloEngine {
         }
         host.bridge.onHandlerError = { key, error in log.write("bridge-error \(key): \(error.localizedDescription)") }
         host.network.onRequestCompleted = { method, url, status in
-            log.write("net \(status) \(method) \(url.host() ?? "")\(url.path())")
+            log.write("net \(status) \(method) \(url.host ?? "")\(url.path)")
         }
         host.network.socketTrace = { log.write($0) }
         host.network.responseObserver = { [weak self] url, status, body in
             self?.observe(url: url, status: status, body: body)
         }
 
+        if !account.isLegacy || FileManager.default.fileExists(atPath: accountStore.activeCookieURL.path) {
+            Self.replaceCookies(accountStore.loadCookies())
+        }
         self.platform = platform
         self.mainProcess = mainProcess
         self.host = host
@@ -275,41 +292,88 @@ final class ZaloEngine {
 
     /// Fresh QR (the official page regenerates on load).
     func refreshQR() {
-        guard let host, let mainProcess else { return }
+        guard !storageChangeNeedsRelaunch, let host, let mainProcess else { return }
         phase = .login(LoginState())
         host.load(.login, query: mainProcess.pageQuery())
     }
 
     /// Where the official client keeps its databases (Settings ▸ Engine).
     var storageBackend: ZaloMainProcess.StorageBackend? { mainProcess?.storage }
+    @Published private(set) var storageChangeNeedsRelaunch = false
+    @Published var storageSwitchError: String?
 
     /// Moves this install to the native SQLite backend: the account is logged out and starts over on SQLite at the
     /// next login (history comes back with the phone → PC sync).
     func switchToSQLite() {
-        mainProcess?.switchStorage(.sqlite)
+        guard let mainProcess, mainProcess.storage == .indexedDB else { return }
+        do { try mainProcess.switchStorage(.sqlite) }
+        catch { storageSwitchError = error.localizedDescription; return }
+        storageSwitchError = nil
+        // The existing renderer/worker were configured once for IDB. Do not offer login on that old host.
+        storageChangeNeedsRelaunch = true
         logOut()
+        host?.shutdown()
     }
 
     /// Clears the session cookies and local client data, then shows a fresh QR.
     func logOut() {
         ZaloMainProcess.clearCookies()
+        accountStore.saveCookies([])
         mainProcess?.resetAccountState()
+        resetChatState()
         profile = nil
         conversations = []
         conversationIndex = [:]
         resetConversationActions()
+        mediaResolver.reset()
+        DownloadedFiles.purgeAll()
+        MediaViewer.shared.close()
         resetCloud()
         resetPolls()
         resetStickers()
         resetComposer()
+        resetCalls()
         resetMessageActions()
         failedDrafts = FailedDraftStore()   // unsent text of the previous account must not show up in the next one
         refreshQR()
     }
 
+    func addAccount() {
+        accountStore.saveCookies((HTTPCookieStorage.shared.cookies ?? []).filter { ZaloMainProcess.isZaloDomain($0.domain) })
+        _ = accountStore.addAccount()
+        restartForActiveAccount()
+    }
+
+    func switchAccount(to id: String) {
+        guard id != accountStore.activeID, accountStore.accounts.contains(where: { $0.id == id }) else { return }
+        accountStore.saveCookies((HTTPCookieStorage.shared.cookies ?? []).filter { ZaloMainProcess.isZaloDomain($0.domain) })
+        accountStore.activate(id)
+        restartForActiveAccount()
+    }
+
+    func removeAccount(_ id: String) { accountStore.remove(id) }
+
+    private func restartForActiveAccount() {
+        guard let install = host?.install else { return }
+        mainProcess?.resetAccountState()
+        host?.shutdown()
+        resetChatState()
+        profile = nil; conversations = []; conversationIndex = [:]
+        resetConversationActions(); mediaResolver.reset(); DownloadedFiles.purgeAll(); MediaViewer.shared.close()
+        resetCloud(); resetPolls(); resetStickers(); resetComposer(); resetCalls(); resetMessageActions()
+        failedDrafts = FailedDraftStore()
+        host = nil; mainProcess = nil; platform = nil
+        boot(install)
+    }
+
+    private static func replaceCookies(_ cookies: [HTTPCookie]) {
+        ZaloMainProcess.clearCookies()
+        cookies.forEach(HTTPCookieStorage.shared.setCookie)
+    }
+
     // MARK: Events from the runtime
 
-    private func handle(_ event: ZaloMainProcess.Event) {
+    func handle(_ event: ZaloMainProcess.Event) {
         EngineLog.shared.write("main-process \(event)")
         switch event {
         case .loginSucceeded:
@@ -317,14 +381,21 @@ final class ZaloEngine {
             signOutNotice = nil
             phase = .signingIn
         case .loggedOut:
+            resetChatState()
+            conversations = []
+            conversationIndex = [:]
             profile = nil
             CardActionCenter.shared.reset()
             resetCardState()
             resetConversationActions()
+            mediaResolver.reset()
+            DownloadedFiles.purgeAll()
+            MediaViewer.shared.close()
             resetCloud()
             resetPolls()
             resetStickers()
             resetComposer()
+            resetCalls()
             resetMessageActions()
             failedDrafts = FailedDraftStore()
             phase = .login(LoginState())
@@ -352,7 +423,7 @@ final class ZaloEngine {
         }
     }
 
-    private func handle(state: [String: Any]) {
+    func handle(state: [String: Any]) {
         EngineLog.shared.write("state page=\(state["page"] ?? "-") event=\(state["event"] ?? "-") keys=\(state.keys.sorted())")
         switch state["page"] as? String {
         case "login":
@@ -415,6 +486,7 @@ final class ZaloEngine {
                     avatar: (user["avatar"] as? String).flatMap(URL.init(string:)),
                     phone: user["phoneNumber"] as? String
                 )
+                accountStore.updateActive(userId: id, name: profile?.displayName ?? "", avatar: profile?.avatar?.absoluteString)
             }
         default:
             break
@@ -424,17 +496,17 @@ final class ZaloEngine {
     /// The QR login long-polls (`qr-id.zaloapp.com/polling/qr/*`) pass through
     /// Swift's proxy; the official client handles them, we just mirror progress.
     private func observe(url: URL, status: Int, body: Data) {
-        if url.path().hasSuffix("/api/session/kickout-info") {
+        if url.path.hasSuffix("/api/session/kickout-info") {
             // The server signed this session out — Zalo allows one desktop (PC) session per account.
             EngineLog.shared.write("session kicked by server")
             signOutNotice = "Tài khoản của bạn vừa đăng nhập trên một Zalo PC khác, nên phiên này đã bị đăng xuất. Zalo chỉ cho phép một phiên máy tính cho mỗi tài khoản."
             return
         }
-        guard url.host()?.hasPrefix("qr-id.") == true, case .login(var login) = phase else { return }
+        guard url.host?.hasPrefix("qr-id.") == true, case .login(var login) = phase else { return }
         guard status == 200, let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
         let data = json["data"] as? [String: Any] ?? json
         let code = (json["error_code"] as? NSNumber)?.intValue ?? 0
-        EngineLog.shared.write("qr-poll \(url.path()) error_code=\(code) data.keys=\(data.keys.sorted())")
+        EngineLog.shared.write("qr-poll \(url.path) error_code=\(code) data.keys=\(data.keys.sorted())")
         // -20 is not an error: the first scan succeeded, but this account logs in with a second QR (device linking,
         // "multi layer QR login mode"). The official poller turns `data` into QR2 via `genSecondQR` and keeps waiting
         // for a scan; the page adapter forwards it as `event: "qr2"`. Its `error_message` ("Vui lòng thử lại QR mới.")
@@ -458,7 +530,7 @@ final class ZaloEngine {
     private func scheduleExpiry() {
         loginTimeout?.cancel()
         loginTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(100))
+            try? await Task.sleep(nanoseconds: UInt64(Double(100) * 1_000_000_000))
             guard !Task.isCancelled, let self, case .login(var login) = self.phase,
                   case .waitingScan = login.step else { return }
             login.step = .expired
@@ -479,7 +551,7 @@ final class ZaloEngine {
         Task { [weak self] in
             var lastModified = Date.distantPast
             while let self, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(nanoseconds: UInt64(Double(1) * 1_000_000_000))
                 // Dev aid: `<data>/dev/open-conv.txt` holding a conversation id opens it in the UI (once).
                 let openFile = dir.appendingPathComponent("open-conv.txt")
                 if let id = try? String(contentsOf: openFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
@@ -517,7 +589,7 @@ final class ZaloEngine {
     /// the whole list. A large account has thousands of rows and some preview changes every tick: merging by id keeps the
     /// bridge payload and the SwiftUI invalidation proportional to what changed.
     private func mergeConversations(_ state: [String: Any]) {
-        let rows = (state["conversations"] as? [[String: Any]] ?? []).compactMap(Self.conversation)
+        let rows = (state["conversations"] as? [[String: Any]] ?? []).compactMap { Self.conversation($0) }
         let reset = state["reset"] as? Bool ?? (state["removed"] == nil)
         let removed = state["removed"] as? [String] ?? []
         var index = reset ? [:] : conversationIndex
@@ -525,7 +597,7 @@ final class ZaloEngine {
         for row in rows { index[row.id] = row }
         guard reset || index != conversationIndex else { return }
         conversationIndex = index
-        let sorted = index.values.sorted(by: Self.listOrder)
+        let sorted = index.values.sorted { Self.listOrder($0, $1) }
         if sorted != conversations { conversations = sorted }
     }
 

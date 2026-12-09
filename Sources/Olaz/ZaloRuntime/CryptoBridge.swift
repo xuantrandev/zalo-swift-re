@@ -247,7 +247,7 @@ enum CryptoBridge {
         }
         bridge.sync("$znode.crypto.__cipherFinal") { args in
             guard let session = sessions[args.int(0) ?? 0] else { throw CryptoError(message: "cipher released") }
-            defer { if !session.isGCM || !session.encrypting { sessions[args.int(0) ?? 0] = nil } }
+            defer { MainActor.onMainThread { if !session.isGCM || !session.encrypting { sessions[args.int(0) ?? 0] = nil } } }
             return encode(try session.final(), encoding: args.string(1))
         }
         bridge.sync("$znode.crypto.__cipherOption") { args in
@@ -257,7 +257,7 @@ enum CryptoBridge {
             case "authTag": session.authTag = try bytes(args.count > 2 ? args[2] : nil, encoding: nil)
             case "aad": session.aad = try bytes(args.count > 2 ? args[2] : nil, encoding: nil)
             case "getAuthTag":
-                defer { sessions[args.int(0) ?? 0] = nil }
+                defer { MainActor.onMainThread { sessions[args.int(0) ?? 0] = nil } }
                 return session.authTag.map { ArrayBufferValue(data: $0) }
             default: break
             }

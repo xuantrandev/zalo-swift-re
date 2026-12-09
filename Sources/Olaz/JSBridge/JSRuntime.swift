@@ -18,15 +18,15 @@ enum JSBridgeValue: Sendable, Hashable {
     case array([JSBridgeValue])
     case object([String: JSBridgeValue])
 
-    var stringValue: String? { if case .string(let s) = self { s } else { nil } }
-    var numberValue: Double? { if case .number(let n) = self { n } else { nil } }
+    var stringValue: String? { if case .string(let s) = self { return s }; return nil }
+    var numberValue: Double? { if case .number(let n) = self { return n }; return nil }
     var intValue: Int? { numberValue.map { Int($0) } }
-    var boolValue: Bool? { if case .bool(let b) = self { b } else { nil } }
-    var dataValue: Data? { if case .bytes(let d) = self { d } else { nil } }
-    var arrayValue: [JSBridgeValue]? { if case .array(let a) = self { a } else { nil } }
+    var boolValue: Bool? { if case .bool(let b) = self { return b }; return nil }
+    var dataValue: Data? { if case .bytes(let d) = self { return d }; return nil }
+    var arrayValue: [JSBridgeValue]? { if case .array(let a) = self { return a }; return nil }
 
     subscript(key: String) -> JSBridgeValue? {
-        if case .object(let o) = self { o[key] } else { nil }
+        if case .object(let o) = self { return o[key] }; return nil
     }
 }
 
@@ -101,10 +101,10 @@ final class JSRuntime: @unchecked Sendable {
     /// Loads an arbitrary script file (useful for tests and dev overrides).
     func loadScript(at url: URL) async throws {
         let source = try String(contentsOf: url, encoding: .utf8)
-        let start = ContinuousClock.now
+        let start = ProcessInfo.processInfo.systemUptime
         try await evaluate(source, sourceURL: url.lastPathComponent)
         let name = url.lastPathComponent
-        log.info("loaded \(name, privacy: .public) in \(String(describing: ContinuousClock.now - start), privacy: .public)")
+        log.info("loaded \(name, privacy: .public) in \(String(describing: ProcessInfo.processInfo.systemUptime - start), privacy: .public)")
     }
 
     /// Calls the function at a dotted global path (`"ZaloE2EE.encrypt"`) with `this`

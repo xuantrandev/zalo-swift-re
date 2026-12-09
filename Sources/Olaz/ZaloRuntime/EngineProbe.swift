@@ -9,6 +9,18 @@ import WebKit
 @MainActor
 enum EngineProbe {
     static func run(arguments: [String]) {
+        if arguments.contains("resources") {
+            // Runs without opening the runtime or account storage; useful with the build directory hidden.
+            for directory in ["HostScripts", "JSModules", "Resources"] {
+                guard let url = ResourceLocator.url(forSubdirectory: directory),
+                      !((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).isEmpty else {
+                    print("[probe] missing resources: \(directory)")
+                    exit(1)
+                }
+                print("[probe] resources \(directory): \(url.path)")
+            }
+            exit(0)
+        }
         let page: OfficialClientHost.Page = arguments.contains("main") ? .main : .login
         let seconds = arguments.compactMap(Double.init).first ?? 30
         let app = NSApplication.shared
@@ -59,7 +71,7 @@ enum EngineProbe {
         }
         host.onConsole = { print($0.prefix(600)) }
         host.network.onRequestCompleted = { method, url, status in
-            print("[net] \(status) \(method) \(url.host() ?? "")\(url.path())")
+            print("[net] \(status) \(method) \(url.host ?? "")\(url.path)")
         }
         host.showDebugWindow()
         if arguments.contains("main") || arguments.contains("login") {
@@ -67,7 +79,7 @@ enum EngineProbe {
         } else {
             mainProcess.start()
         }
-        app.activate()
+        app.activate(ignoringOtherApps: true)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
             Task { @MainActor in
@@ -88,6 +100,8 @@ enum EngineProbe {
                 print("[probe] fibers\n\(fibers ?? "nil")")
                 let apis = await host.evaluate("return JSON.stringify(Object.fromEntries(['requestIdleCallback','cancelIdleCallback','BroadcastChannel','SharedWorker','OffscreenCanvas','createImageBitmap','showOpenFilePicker','CompressionStream','structuredClone'].map(k => [k, typeof window[k]]).concat([['performance.memory', typeof performance.memory], ['navigator.userAgentData', typeof navigator.userAgentData], ['navigator.locks', typeof navigator.locks], ['window.chrome', typeof window.chrome], ['navigator.connection', typeof navigator.connection]])))")
                 print("[probe] apis \(apis ?? "nil")")
+                let bridgeState = await host.evaluate("return JSON.stringify({spec: !!window.__zaloBridgeSpec, globals: window.__zaloBridgeSpec && window.__zaloBridgeSpec.globals, bridge: !!window.__zaloBridge, local: !!window.__zaloLocal, net: !!window.__zaloNet})")
+                print("[probe] bridge \(bridgeState ?? "nil")")
                 let summary = await host.evaluate("""
                     const walk = (el, d) => { if (d > 7) return ''; const cs = getComputedStyle(el); const tag = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).slice(0,3).join('.') : '');
                       const flags = (cs.display === 'none' ? ' [none]' : '') + (cs.visibility === 'hidden' ? ' [hidden]' : '') + (cs.opacity === '0' ? ' [op0]' : '');

@@ -2,6 +2,7 @@ import AppKit
 import CommonCrypto
 import CryptoKit
 import os
+import WebKit
 
 private let mainLog = Logger(subsystem: "app.olaz", category: "main-process")
 
@@ -22,6 +23,7 @@ final class ZaloMainProcess {
     }
 
     let platform: ZaloPlatform
+    let websiteDataStore: WKWebsiteDataStore
     weak var host: OfficialClientHost?
     var onEvent: ((Event) -> Void)?
 
@@ -70,15 +72,16 @@ final class ZaloMainProcess {
     }
     private var terminationObserver: NSObjectProtocol?
 
-    init(platform: ZaloPlatform) {
+    init(platform: ZaloPlatform, websiteDataStore: WKWebsiteDataStore = .default()) {
         self.platform = platform
+        self.websiteDataStore = websiteDataStore
         storage = Self.chooseStorage(platform: platform)
         sqlite = storage == .sqlite ? SQLiteHost(root: platform.userData.appendingPathComponent("sqlite/_production", isDirectory: true)) : nil
         mainLog.notice("storage backend: \(self.storage.rawValue, privacy: .public)")
         // main `stop()`: the call helper and the fingerprint helper do not outlive the app.
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
+            MainActor.onMainThread {
                 self?.callBridge?.shutdown()
                 FingerprintProxy.shared.shutdown()
             }
@@ -95,8 +98,8 @@ final class ZaloMainProcess {
 
     private static let storageStoreName = "olaz-storage"
 
-    static func chooseStorage(platform: ZaloPlatform) -> StorageBackend {
-        if let forced = ProcessInfo.processInfo.environment["OLAZ_STORAGE"].flatMap(StorageBackend.init(rawValue:)) { return forced }
+    static func chooseStorage(platform: ZaloPlatform, environment: [String: String] = ProcessInfo.processInfo.environment) -> StorageBackend {
+        if let forced = environment["OLAZ_STORAGE"].flatMap(StorageBackend.init(rawValue:)) { return forced }
         let store = platform.readStore(storageStoreName)
         if let saved = (store["backend"] as? String).flatMap(StorageBackend.init(rawValue:)) { return saved }
         // An install that already ran the official client holds its data in IndexedDB; keep it readable.
@@ -108,11 +111,14 @@ final class ZaloMainProcess {
 
     /// Records `backend` for the next launch. The official client then meets empty databases (the account's data is
     /// not migrated between backends): the caller logs the account out so it starts over.
-    func switchStorage(_ backend: StorageBackend) {
-        try? platform.writeStore(Self.storageStoreName, ["backend": backend.rawValue, "chosenAt": Date().timeIntervalSince1970 * 1000])
+    func switchStorage(_ backend: StorageBackend, environment: [String: String] = ProcessInfo.processInfo.environment) throws {
+        if let forced = environment["OLAZ_STORAGE"].flatMap(StorageBackend.init(rawValue:)), forced != backend {
+            throw ZaloRuntimeInstaller.Failure(message: "Hãy bỏ OLAZ_STORAGE trước khi chuyển nơi lưu trữ.")
+        }
         var store = platform.readStore("database-config")
         for key in store.keys where key.hasSuffix("adp-st") || key.localizedCaseInsensitiveContains("upgradeRequired") { store.removeValue(forKey: key) }
-        try? platform.writeStore("database-config", store)
+        try platform.writeStore("database-config", store)
+        try platform.writeStore(Self.storageStoreName, ["backend": backend.rawValue, "chosenAt": Date().timeIntervalSince1970 * 1000])
     }
 
     /// Query string main appends to pages (`j6F3.qt`, spec §2.4).
@@ -147,7 +153,8 @@ final class ZaloMainProcess {
         let platform = self.platform
         let ua = OfficialClientHost.userAgent(clientType: platform.identity.clientType,
                                               clientVersion: platform.identity.clientVersion)
-        let worker = OfficialClientHost(install: host.install, userAgent: ua) { [weak self] bridge in
+        let worker = OfficialClientHost(install: host.install, userAgent: ua,
+                                        websiteDataStore: websiteDataStore, originHost: host.originHost) { [weak self] bridge in
             guard let self else { return }
             BridgeImplementation.install(on: bridge, platform: platform, mainProcess: self)
         }
@@ -166,7 +173,7 @@ final class ZaloMainProcess {
         }
         worker.bridge.onHandlerError = { key, error in log.write("sw-bridge-error \(key): \(error.localizedDescription)") }
         worker.network.onRequestCompleted = { method, url, status in
-            log.write("sw-net \(status) \(method) \(url.host() ?? "")\(url.path())")
+            log.write("sw-net \(status) \(method) \(url.host ?? "")\(url.path)")
         }
         worker.network.socketTrace = { log.write("sw-" + $0) }
         worker.onPageEvent = { [weak self, weak worker] event in
@@ -193,7 +200,7 @@ final class ZaloMainProcess {
         workerEvalTask = Task { [weak self] in
             var lastModified = Date.distantPast
             while let self, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(nanoseconds: UInt64(Double(1) * 1_000_000_000))
                 guard let date = (try? FileManager.default.attributesOfItem(atPath: input.path))?[.modificationDate] as? Date,
                       date > lastModified, let source = try? String(contentsOf: input, encoding: .utf8) else { continue }
                 lastModified = date
@@ -327,7 +334,7 @@ final class ZaloMainProcess {
         }
         bridge.handle("_electron_set-cookie") { args in
             guard let name = args.string(0), let value = args.string(1) else { return nil }
-            let domain = args.string(3) ?? URL(string: args.string(2) ?? "")?.host() ?? "zalo.me"
+            let domain = args.string(3) ?? URL(string: args.string(2) ?? "")?.host ?? "zalo.me"
             Self.setCookie(name: name, value: value, domain: domain, days: 365, httpOnly: false)
             return nil
         }
@@ -401,7 +408,7 @@ final class ZaloMainProcess {
             await withCheckedContinuation { continuation in
                 self.pendingCloseDBs.append(continuation)
                 Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(5))
+                    try? await Task.sleep(nanoseconds: UInt64(Double(5) * 1_000_000_000))
                     self.finishCloseDBs()
                 }
             }

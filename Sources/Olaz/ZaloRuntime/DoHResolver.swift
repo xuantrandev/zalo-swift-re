@@ -14,8 +14,8 @@ actor DoHResolver {
         case allEndpointsFailed(String)
         var errorDescription: String? {
             switch self {
-            case .notFound(let h): "DoH: no A record for \(h)"
-            case .allEndpointsFailed(let h): "DoH: all resolvers failed for \(h)"
+            case .notFound(let h): return "DoH: no A record for \(h)"
+            case .allEndpointsFailed(let h): return "DoH: all resolvers failed for \(h)"
             }
         }
     }

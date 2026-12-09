@@ -117,15 +117,15 @@ extension ZaloEngine {
         guard let json = state["contacts"] as? [String: Any] else { return }
         var next = contacts
         if let rows = json["friends"] as? [[String: Any]] {
-            next.friends = rows.compactMap(Self.contactFriend)
+            next.friends = rows.compactMap { Self.contactFriend($0) }
             next.friendsLoaded = true
         }
         if let rows = json["groups"] as? [[String: Any]] {
-            next.groups = rows.compactMap(Self.contactGroup)
+            next.groups = rows.compactMap { Self.contactGroup($0) }
             next.groupsLoaded = true
         }
-        if let rows = json["received"] as? [[String: Any]] { next.received = rows.compactMap(Self.contactRequest) }
-        if let rows = json["sent"] as? [[String: Any]] { next.sent = rows.compactMap(Self.contactRequest) }
+        if let rows = json["received"] as? [[String: Any]] { next.received = rows.compactMap { Self.contactRequest($0) } }
+        if let rows = json["sent"] as? [[String: Any]] { next.sent = rows.compactMap { Self.contactRequest($0) } }
         if let count = (json["pendingRequestCount"] as? NSNumber)?.intValue { next.pendingRequestCount = max(0, count) }
         if let loading = json["loading"] as? [String: Any], let flag = loading["requests"] as? Bool { next.loadingRequests = flag }
         if let search = json["search"] as? [String: Any] { next.search = Self.contactSearch(search) }

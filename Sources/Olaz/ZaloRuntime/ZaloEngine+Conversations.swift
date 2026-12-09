@@ -14,9 +14,9 @@ enum ConversationTypeFilter: Int, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         // The official default tab is "Tất cả" / "Ưu tiên"; Olaz always calls that list "Tin nhắn".
-        case .all, .focused: ConversationExtras.inboxTitle
-        case .unread: "Chưa đọc"
-        case .other: "Khác"
+        case .all, .focused: return ConversationExtras.inboxTitle
+        case .unread: return "Chưa đọc"
+        case .other: return "Khác"
         }
     }
 }

@@ -35,10 +35,10 @@ enum MessageActionOutcome: Equatable, Sendable {
 
     var logName: String {
         switch self {
-        case .done: "done"
-        case .confirm: "confirm"
-        case .failed: "failed"
-        case .pending: "pending"
+        case .done: return "done"
+        case .confirm: return "confirm"
+        case .failed: return "failed"
+        case .pending: return "pending"
         }
     }
 }
@@ -91,10 +91,10 @@ struct PinnedItem: Identifiable, Equatable, Sendable {
     /// The official board's label of the pin's type (STR_MSG_PINNED…).
     var label: String {
         switch kind {
-        case .message: "Tin nhắn"
-        case .note, .link: "Ghi chú"
-        case .poll: "Bình chọn"
-        case .reminder: "Nhắc hẹn"
+        case .message: return "Tin nhắn"
+        case .note, .link: return "Ghi chú"
+        case .poll: return "Bình chọn"
+        case .reminder: return "Nhắc hẹn"
         }
     }
 
@@ -218,7 +218,7 @@ extension ZaloEngine {
         let key = "\(conversation)|\(message.id)|delete"
         guard messageActionsBusy.insert(key).inserted else { return }
         Task {
-            defer { messageActionsBusy.remove(key) }
+            defer { MainActor.onMainThread { _ = messageActionsBusy.remove(key) } }
             let answer = await raceTimeout(45) { [self] in JSBox(value: await evaluateActions("deleteForMe", [conversation, message.id, confirmed])) }
             guard let answer else { CardActionCenter.shared.show(CardActionOutcome.noAnswerText, in: conversation); return }
             let outcome = MessageActionOutcome(json: answer.value, failure: "Không thể xóa tin nhắn")
@@ -243,7 +243,7 @@ extension ZaloEngine {
         if let previous = deleteUndo { callChat("dropDelete", previous.id, object: "__zaloMsgActions") }
         deleteUndo = undo
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(max(0.5, undo.deadline.timeIntervalSinceNow)))
+            try? await Task.sleep(nanoseconds: UInt64(Double(max(0.5, undo.deadline.timeIntervalSinceNow)) * 1_000_000_000))
             guard let self, self.deleteUndo == undo else { return }
             self.deleteUndo = nil
             self.callChat("dropDelete", undo.id, object: "__zaloMsgActions")
@@ -288,7 +288,7 @@ extension ZaloEngine {
         let key = "\(conversation)|\(message.id)|pin"
         guard messageActionsBusy.insert(key).inserted else { return }
         Task {
-            defer { messageActionsBusy.remove(key) }
+            defer { MainActor.onMainThread { _ = messageActionsBusy.remove(key) } }
             let outcome = await callActions("pin", [conversation, message.id, ref ?? NSNull()], timeout: 60, failure: "Ghim tin nhắn không thành công.")
             switch outcome {
             case .done: break
@@ -329,7 +329,7 @@ extension ZaloEngine {
         let key = "\(conversationId)|\(ref)|unpin"
         guard messageActionsBusy.insert(key).inserted else { return }
         Task {
-            defer { messageActionsBusy.remove(key) }
+            defer { MainActor.onMainThread { _ = messageActionsBusy.remove(key) } }
             let outcome = await callActions("unpin", [conversationId, ref], timeout: 40, failure: "Yêu cầu thực hiện không thành công")
             switch outcome {
             case .failed(let text), .pending(let text): CardActionCenter.shared.show(text, in: conversationId)
@@ -387,7 +387,7 @@ extension ZaloEngine {
         let key = "\(conversation)|\(message.id)|\(name)"
         guard messageActionsBusy.insert(key).inserted else { return }
         Task {
-            defer { messageActionsBusy.remove(key) }
+            defer { MainActor.onMainThread { _ = messageActionsBusy.remove(key) } }
             let outcome = await callActions(method ?? name, args, timeout: 45, failure: failure)
             switch outcome {
             case .done(let text): if let text { CardActionCenter.shared.show(text, in: conversation) }

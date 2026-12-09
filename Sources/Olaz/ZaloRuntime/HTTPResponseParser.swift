@@ -24,9 +24,9 @@ struct HTTPResponseParser {
         case malformed, tooLarge, closedEarly
         var errorDescription: String? {
             switch self {
-            case .malformed: "HTTP: malformed response"
-            case .tooLarge: "HTTP: response too large"
-            case .closedEarly: "HTTP: connection closed before the response was complete"
+            case .malformed: return "HTTP: malformed response"
+            case .tooLarge: return "HTTP: response too large"
+            case .closedEarly: return "HTTP: connection closed before the response was complete"
             }
         }
     }

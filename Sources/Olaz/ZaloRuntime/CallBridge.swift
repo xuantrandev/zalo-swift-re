@@ -160,7 +160,7 @@ final class CallBridge {
             recvServer?.disconnectAll()
             sendServer?.disconnectAll()
             Task { [weak old] in
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(nanoseconds: UInt64(Double(1) * 1_000_000_000))
                 if let old, old.isRunning { old.forceKill() }
             }
         }
@@ -482,10 +482,10 @@ final class CallBridge {
     /// SIGINT is a polite request; make sure the helper really goes (and restarts).
     private func escalate(_ target: any CallProcess) {
         Task { [weak self, weak target] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(nanoseconds: UInt64(Double(3) * 1_000_000_000))
             guard let target, self?.process === target, target.isRunning else { return }
             target.terminate()
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(nanoseconds: UInt64(Double(2) * 1_000_000_000))
             if target.isRunning { target.forceKill() }
         }
     }
@@ -518,8 +518,8 @@ final class SystemCallProcess: CallProcess {
         process.standardError = err
         let errorBytes = ByteCount()
         // Only ever called on the main actor (see below).
-        nonisolated(unsafe) let log = log
-        nonisolated(unsafe) let onExit = onExit
+        let log = log
+        let onExit = onExit
         // Drain both pipes (a full pipe would block the helper); an empty read means EOF.
         out.fileHandleForReading.readabilityHandler = { handle in
             if handle.availableData.isEmpty { handle.readabilityHandler = nil }
@@ -534,7 +534,7 @@ final class SystemCallProcess: CallProcess {
             let status = finished.terminationStatus
             let count = errorBytes.total
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
+                MainActor.onMainThread {
                     log("call: native exit status \(status), stderr \(count) bytes")
                     onExit(status)
                 }
