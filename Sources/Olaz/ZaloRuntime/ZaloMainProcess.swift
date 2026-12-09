@@ -2,6 +2,7 @@ import AppKit
 import CommonCrypto
 import CryptoKit
 import os
+import WebKit
 
 private let mainLog = Logger(subsystem: "app.olaz", category: "main-process")
 
@@ -22,6 +23,7 @@ final class ZaloMainProcess {
     }
 
     let platform: ZaloPlatform
+    let websiteDataStore: WKWebsiteDataStore
     weak var host: OfficialClientHost?
     var onEvent: ((Event) -> Void)?
 
@@ -70,8 +72,9 @@ final class ZaloMainProcess {
     }
     private var terminationObserver: NSObjectProtocol?
 
-    init(platform: ZaloPlatform) {
+    init(platform: ZaloPlatform, websiteDataStore: WKWebsiteDataStore = .default()) {
         self.platform = platform
+        self.websiteDataStore = websiteDataStore
         storage = Self.chooseStorage(platform: platform)
         sqlite = storage == .sqlite ? SQLiteHost(root: platform.userData.appendingPathComponent("sqlite/_production", isDirectory: true)) : nil
         mainLog.notice("storage backend: \(self.storage.rawValue, privacy: .public)")
@@ -150,7 +153,8 @@ final class ZaloMainProcess {
         let platform = self.platform
         let ua = OfficialClientHost.userAgent(clientType: platform.identity.clientType,
                                               clientVersion: platform.identity.clientVersion)
-        let worker = OfficialClientHost(install: host.install, userAgent: ua) { [weak self] bridge in
+        let worker = OfficialClientHost(install: host.install, userAgent: ua,
+                                        websiteDataStore: websiteDataStore, originHost: host.originHost) { [weak self] bridge in
             guard let self else { return }
             BridgeImplementation.install(on: bridge, platform: platform, mainProcess: self)
         }

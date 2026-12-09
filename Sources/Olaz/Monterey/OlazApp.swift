@@ -8,6 +8,7 @@ struct OlazApp: App {
         WindowGroup {
             MontereyRootView()
                 .environmentObject(engine)
+                .environmentObject(engine.accountStore)
                 .modifier(MontereyAppearance())
                 .frame(minWidth: 980, minHeight: 560)
                 .task { engine.start() }
@@ -15,6 +16,14 @@ struct OlazApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandMenu("Tài khoản") {
+                ForEach(engine.accountStore.accounts) { account in
+                    Button(account.id == engine.accountStore.activeID ? "✓ \(account.displayName)" : account.displayName) {
+                        engine.switchAccount(to: account.id)
+                    }
+                    .disabled(account.id == engine.accountStore.activeID)
+                }
+                Button("Thêm tài khoản…") { engine.addAccount() }
+                Divider()
                 Button("Lấy mã QR mới") { engine.refreshQR() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Đồng bộ tin nhắn từ điện thoại") { engine.startTransfer() }
@@ -27,7 +36,7 @@ struct OlazApp: App {
             }
         }
         Settings {
-            MontereySettingsView().environmentObject(engine).modifier(MontereyAppearance())
+            MontereySettingsView().environmentObject(engine).environmentObject(engine.accountStore).modifier(MontereyAppearance())
         }
     }
 }

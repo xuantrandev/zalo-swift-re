@@ -152,6 +152,14 @@ Remaining acceptance: native Xcode build/test; Developer ID/notarized distributi
 - User scanned and confirmed login: engine reported `loginSucceeded`, loaded `index.html` and the shared worker, received user/conversation/contact snapshots, and opened the realtime WebSocket with incoming frames. This verifies login and connection establishment; message delivery and sync completion are not yet accepted.
 - Startup renderer logs include IndexedDB open errors, three early `SecureLocalStorage instance hasn't been initialized yet!` errors, `ENOTSUP`, and one `Object.entries` null/undefined rejection. The main client continued publishing state. Effects on messaging, phone sync, and persisted history are under investigation through live checks; do not mark these scenarios passed from connection establishment alone.
 
+## Saved multiple accounts — 2026-12-09
+
+- Added sequential saved-account support in the Monterey app. Users can add an account, switch accounts from the **Tài khoản** command menu or Settings ▸ Dữ liệu, and remove an inactive saved account after confirmation.
+- The existing installation remains the `legacy` account and continues using its existing data directory and WebKit origin. New accounts get separate Application Support data roots, a stable account-specific `zalo-app://` origin (which partitions WebKit IndexedDB/local storage on Monterey), and per-account Zalo cookie snapshots. The selected account is restored at launch; account removal deletes its native files and matching WebKit origin data.
+- Account switching saves the current cookies, closes the current renderer/worker and account-scoped UI state, then boots the selected account’s renderer in the same window. App-wide appearance preferences remain shared.
+- Verified `SWIFTPM_CUSTOM_LIBS_DIR=/tmp/olaz-swiftpm-libs swift build -j 4` passed and `./scripts/make-app.sh debug` produced and validated an Intel macOS 12 bundle. Native `swift test -j 4` remains blocked because this Command Line Tools installation has no XCTest. The retained supplemental XCTest runner compiled and ran **511 tests: 504 passed, 7 skipped, 0 failures**; after final registry-ID validation, all five account-store tests passed again.
+- Live acceptance remains pending: add a second QR account, switch in both directions, confirm chat/history separation and session restore after relaunch, and remove an account. The supplemental runner does not verify WebKit origin partitioning or live login behavior.
+
 ## Signed helper checks
 
 - `ZaloCall` and `ZaloCap` contain Intel and arm64 slices; their Intel minimum OS is 10.13.

@@ -28,6 +28,7 @@ final class OfficialClientHost: NSObject {
     let bridge = ZaloBridge()
     let network: NetworkProxy
     let webView: WKWebView
+    let originHost: String
     private let schemeHandler: AsarSchemeHandler
     private let consoleHandler = ConsoleHandler()
     private let stateHandler = StateHandler()
@@ -66,15 +67,19 @@ final class OfficialClientHost: NSObject {
         "ZaloPC-darwin-\(clientType)v\(clientVersion)"
     }
 
-    init(install: OfficialZaloInstall.Info, userAgent ua: String, configureBridge: (ZaloBridge) -> Void) {
+    init(install: OfficialZaloInstall.Info, userAgent ua: String,
+         websiteDataStore: WKWebsiteDataStore = .default(), cookieStorage: HTTPCookieStorage = .shared,
+         originHost: String = "local",
+         configureBridge: (ZaloBridge) -> Void) {
         self.install = install
-        network = NetworkProxy(userAgent: ua)
+        network = NetworkProxy(userAgent: ua, cookieStorage: cookieStorage)
+        self.originHost = originHost
         schemeHandler = AsarSchemeHandler(asar: install.asar, root: "pc-dist")
 
         configureBridge(bridge)
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = websiteDataStore
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.setURLSchemeHandler(schemeHandler, forURLScheme: Self.scheme)
         let content = config.userContentController
@@ -83,7 +88,8 @@ final class OfficialClientHost: NSObject {
         content.addScriptMessageHandler(network, contentWorld: .page, name: NetworkProxy.handlerName)
         content.addScriptMessageHandler(bridge, contentWorld: .page, name: ZaloBridge.handlerName)
         let diagnostics = ProcessInfo.processInfo.environment["OLAZ_TRACE_WORKERS"] != nil ? "window.__zaloTraceWorkers = true;" : ""
-        for script in [diagnostics, ConsoleHandler.script, Self.hostScript("network-shim"), bridge.specScript(), Self.hostScript("local-modules"), Self.hostScript("bridge"), Self.hostScript("sqlite-host"), Self.hostScript("state-adapter"), Self.hostScript("chat-adapter"), Self.hostScript("media-store-adapter"), Self.hostScript("card-actions-adapter"), Self.hostScript("sticker-adapter"), Self.hostScript("composer-adapter"), Self.hostScript("message-actions-adapter"), Self.hostScript("transfer-adapter"), Self.hostScript("conversations-adapter"), Self.hostScript("conversation-actions-adapter"), Self.hostScript("contacts-adapter"), Self.hostScript("group-create-adapter"), Self.hostScript("notification-adapter"), Self.hostScript("zcloud-adapter"), Self.hostScript("poll-adapter"), Self.hostScript("call-adapter")] {
+        let bridgeScript = Self.hostScript("bridge").replacingOccurrences(of: "zalo-app://local/", with: "zalo-app://\(originHost)/")
+        for script in [diagnostics, ConsoleHandler.script, Self.hostScript("network-shim"), bridge.specScript(), Self.hostScript("local-modules"), bridgeScript, Self.hostScript("sqlite-host"), Self.hostScript("state-adapter"), Self.hostScript("chat-adapter"), Self.hostScript("media-store-adapter"), Self.hostScript("card-actions-adapter"), Self.hostScript("sticker-adapter"), Self.hostScript("composer-adapter"), Self.hostScript("message-actions-adapter"), Self.hostScript("transfer-adapter"), Self.hostScript("conversations-adapter"), Self.hostScript("conversation-actions-adapter"), Self.hostScript("contacts-adapter"), Self.hostScript("group-create-adapter"), Self.hostScript("notification-adapter"), Self.hostScript("zcloud-adapter"), Self.hostScript("poll-adapter"), Self.hostScript("call-adapter")] {
             content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
 
@@ -117,7 +123,7 @@ final class OfficialClientHost: NSObject {
         currentPage = page
         var components = URLComponents()
         components.scheme = Self.scheme
-        components.host = "local"
+        components.host = originHost
         components.path = "/" + page.rawValue
         components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         hostLog.info("loading \(page.rawValue, privacy: .public)")

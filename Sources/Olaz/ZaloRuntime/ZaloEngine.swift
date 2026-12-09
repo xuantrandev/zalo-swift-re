@@ -77,6 +77,7 @@ final class ZaloEngine: ObservableObject {
     @Published private(set) var clientVersion: String?
     /// Last renderer diagnostics (shown in Settings ▸ Engine).
     @Published private(set) var recentLog: [String] = []
+    let accountStore = AccountStore()
 
     // Chat state (see ChatModels.swift for the JS contract; logic in ZaloEngine+Chat.swift).
     /// The conversation currently opened in the official client.
@@ -146,6 +147,7 @@ final class ZaloEngine: ObservableObject {
     private var platform: ZaloPlatform?
     private var loginTimeout: Task<Void, Never>?
     private var runtimeInstall: Task<Void, Never>?
+    private var accountTerminationObserver: NSObjectProtocol?
 
     @Published var isDebugRendererVisible = false {
         didSet { if isDebugRendererVisible { host?.showDebugWindow() } }
@@ -155,6 +157,16 @@ final class ZaloEngine: ObservableObject {
 
     func start() {
         guard host == nil, runtimeInstall == nil else { return }
+        if accountTerminationObserver == nil {
+            accountTerminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.onMainThread {
+                    guard let self else { return }
+                    let cookies = (HTTPCookieStorage.shared.cookies ?? []).filter { ZaloMainProcess.isZaloDomain($0.domain) }
+                    self.accountStore.saveCookies(cookies)
+                }
+            }
+        }
         ZaloRuntime.prepareForLaunch()
         guard ZaloRuntime.isComplete(ZaloRuntime.current), let install = try? OfficialZaloInstall.locate() else {
             installRuntime()
@@ -227,11 +239,14 @@ final class ZaloEngine: ObservableObject {
         // runtime's own API version, exactly as the official main process of that build would.
         ClientFingerprint.clientVersion = install.clientVersion
 
-        let platform = ZaloPlatform(appVersion: install.version, clientVersion: install.clientVersion)
-        let mainProcess = ZaloMainProcess(platform: platform)
+        let account = accountStore.activeAccount
+        let dataStore = accountStore.activeWebsiteDataStore
+        let platform = ZaloPlatform(appVersion: install.version, clientVersion: install.clientVersion, userData: accountStore.activeDataURL)
+        let mainProcess = ZaloMainProcess(platform: platform, websiteDataStore: dataStore)
         let ua = OfficialClientHost.userAgent(clientType: platform.identity.clientType,
                                               clientVersion: platform.identity.clientVersion)
-        let host = OfficialClientHost(install: install, userAgent: ua) { bridge in
+        let host = OfficialClientHost(install: install, userAgent: ua, websiteDataStore: dataStore,
+                                      originHost: accountStore.activeOriginHost) { bridge in
             BridgeImplementation.install(on: bridge, platform: platform, mainProcess: mainProcess)
         }
         mainProcess.host = host
@@ -264,6 +279,9 @@ final class ZaloEngine: ObservableObject {
             self?.observe(url: url, status: status, body: body)
         }
 
+        if !account.isLegacy || FileManager.default.fileExists(atPath: accountStore.activeCookieURL.path) {
+            Self.replaceCookies(accountStore.loadCookies())
+        }
         self.platform = platform
         self.mainProcess = mainProcess
         self.host = host
@@ -300,6 +318,7 @@ final class ZaloEngine: ObservableObject {
     /// Clears the session cookies and local client data, then shows a fresh QR.
     func logOut() {
         ZaloMainProcess.clearCookies()
+        accountStore.saveCookies([])
         mainProcess?.resetAccountState()
         resetChatState()
         profile = nil
@@ -317,6 +336,39 @@ final class ZaloEngine: ObservableObject {
         resetMessageActions()
         failedDrafts = FailedDraftStore()   // unsent text of the previous account must not show up in the next one
         refreshQR()
+    }
+
+    func addAccount() {
+        accountStore.saveCookies((HTTPCookieStorage.shared.cookies ?? []).filter { ZaloMainProcess.isZaloDomain($0.domain) })
+        _ = accountStore.addAccount()
+        restartForActiveAccount()
+    }
+
+    func switchAccount(to id: String) {
+        guard id != accountStore.activeID, accountStore.accounts.contains(where: { $0.id == id }) else { return }
+        accountStore.saveCookies((HTTPCookieStorage.shared.cookies ?? []).filter { ZaloMainProcess.isZaloDomain($0.domain) })
+        accountStore.activate(id)
+        restartForActiveAccount()
+    }
+
+    func removeAccount(_ id: String) { accountStore.remove(id) }
+
+    private func restartForActiveAccount() {
+        guard let install = host?.install else { return }
+        mainProcess?.resetAccountState()
+        host?.shutdown()
+        resetChatState()
+        profile = nil; conversations = []; conversationIndex = [:]
+        resetConversationActions(); mediaResolver.reset(); DownloadedFiles.purgeAll(); MediaViewer.shared.close()
+        resetCloud(); resetPolls(); resetStickers(); resetComposer(); resetCalls(); resetMessageActions()
+        failedDrafts = FailedDraftStore()
+        host = nil; mainProcess = nil; platform = nil
+        boot(install)
+    }
+
+    private static func replaceCookies(_ cookies: [HTTPCookie]) {
+        ZaloMainProcess.clearCookies()
+        cookies.forEach(HTTPCookieStorage.shared.setCookie)
     }
 
     // MARK: Events from the runtime
@@ -434,6 +486,7 @@ final class ZaloEngine: ObservableObject {
                     avatar: (user["avatar"] as? String).flatMap(URL.init(string:)),
                     phone: user["phoneNumber"] as? String
                 )
+                accountStore.updateActive(userId: id, name: profile?.displayName ?? "", avatar: profile?.avatar?.absoluteString)
             }
         default:
             break
